@@ -1,9 +1,11 @@
 """下载目录整理：把杂乱的章节目录统一成模板甲。
 
-模板甲：
+模板甲（本子标题 + 序号）：
     JM<本子id> <本子标题>/
-        0001 <章节标题>/
+        秘密教学 1/
             00001.jpg ...
+        秘密教学 2/
+        ...
         [JM<本子id>]<本子标题>.pdf
         [JM<本子id>]<本子标题>.zip
 
@@ -75,6 +77,13 @@ def first_number(name: str) -> Optional[int]:
         return None
     value = int(match.group(1))
     return value if 1 <= value <= 9999 else None
+
+
+def chapter_folder_name(album_title: str, number: int, original: str) -> str:
+    """章节目录名：<本子标题> <序号>，例：秘密教学 11。"""
+    if album_title:
+        return f"{safe_name(album_title)} {number}"
+    return clean_chapter_title(original, number)
 
 
 def guess_album_id(name: str) -> Optional[str]:
@@ -288,8 +297,8 @@ def build_plan(
             )
             continue
 
-        chapter_title = clean_chapter_title(path.name, number)
-        target_name = f"{number:04d} {chapter_title}"
+        chapter_title = chapter_folder_name(album_title, number, path.name)
+        target_name = chapter_title
         target = target_parent / target_name
 
         if path == target:

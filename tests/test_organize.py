@@ -8,6 +8,7 @@ from jmcomic_gui.organize import (
     AlbumInfo,
     apply_plan,
     build_plan,
+    chapter_folder_name,
     clean_chapter_title,
     first_number,
     guess_album_id,
@@ -57,6 +58,14 @@ class TextTest(unittest.TestCase):
             clean_chapter_title("106 - 老婆，我們來玩69", 106), "106 老婆，我們來玩69"
         )
 
+    def test_chapter_folder_name(self):
+        # 有本子标题：统一成「本子标题 + 序号」
+        self.assertEqual(chapter_folder_name("秘密教学", 11, "乱七八糟的名字"), "秘密教学 11")
+        # 没有本子标题：退回清洗后的原名
+        self.assertEqual(
+            chapter_folder_name("", 11, "秘密教學_第11話 - 某标题"), "秘密教學 某标题"
+        )
+
 
 class PlanTest(unittest.TestCase):
     def setUp(self):
@@ -82,7 +91,7 @@ class PlanTest(unittest.TestCase):
         chapter_targets = {Path(i.dst).name for i in plan.todo if i.kind == "chapter"}
         self.assertEqual(
             chapter_targets,
-            {"0011 秘密教学 11", "0100 秘密教學 爭風吃醋"},
+            {"秘密教学 11", "秘密教学 100"},
         )
         file_targets = [Path(i.dst) for i in plan.todo if i.kind == "file"]
         self.assertEqual(len(file_targets), 1)
@@ -90,7 +99,7 @@ class PlanTest(unittest.TestCase):
 
         done, log = apply_plan(plan)
         self.assertEqual(done, 3)
-        self.assertTrue((album_dir / "0011 秘密教学 11" / "00001.jpg").exists())
+        self.assertTrue((album_dir / "秘密教学 11" / "00001.jpg").exists())
         self.assertTrue((album_dir / "[JM1114751]秘密教學 _ 秘密の授業.pdf").exists())
 
         restored, errors = undo_log(log)
@@ -121,9 +130,9 @@ class PlanTest(unittest.TestCase):
         (self.root / "[JM1114751]秘密教学.pdf").write_bytes(b"pdf")
 
         plan = build_plan(str(self.root), album=self.album)
-        chapter = [i for i in plan.items if i.kind == "chapter"]
+        chapter = [i for i in plan.items if i.kind in ("chapter", "keep")]
         self.assertEqual(len(chapter), 1)
-        self.assertEqual(Path(chapter[0].dst), album_dir / "0011 秘密教学 11")
+        self.assertEqual(Path(chapter[0].dst), album_dir / "秘密教学 11")
         file_item = [i for i in plan.items if i.kind == "file"]
         self.assertEqual(len(file_item), 1)
 

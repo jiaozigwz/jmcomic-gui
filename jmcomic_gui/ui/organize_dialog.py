@@ -88,8 +88,8 @@ class OrganizeDialog(QDialog):
         layout.addLayout(id_row)
 
         hint = QLabel(
-            "模板：JM<本子ID> <本子标题>/0001 <章节标题>/图片；PDF、ZIP 一起收进本子目录。"
-            "只重命名和移动，不删除内容；空目录只报告。"
+            "模板：JM<本子ID> <本子标题>/<本子标题> <序号>（例：秘密教学 1）；"
+            "PDF、ZIP 一起收进本子目录。只重命名和移动，不删除内容；空目录只报告。"
         )
         hint.setProperty("role", "muted")
         hint.setWordWrap(True)
