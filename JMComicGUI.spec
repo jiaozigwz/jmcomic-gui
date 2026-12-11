@@ -22,8 +22,9 @@ datas = []
 binaries = []
 hiddenimports = []
 
-# jmcomic 的插件/客户端按名字动态加载，curl_cffi 带 libcurl 动态库，都必须整体收集。
-for package in ("jmcomic", "curl_cffi", "img2pdf", "PIL", "yaml", "certifi"):
+# jmcomic 的插件/客户端按名字动态加载，curl_cffi 带 libcurl 动态库，
+# zhconv 带 545KB 词表（繁简转换 normalize_zh 需要），都必须整体收集。
+for package in ("jmcomic", "curl_cffi", "img2pdf", "PIL", "yaml", "certifi", "zhconv"):
     try:
         pkg_datas, pkg_binaries, pkg_hidden = collect_all(package)
     except Exception:  # 可选依赖缺失时跳过，不阻断打包

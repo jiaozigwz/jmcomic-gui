@@ -15,6 +15,7 @@ from .config import LOG_DIR, AppConfig
 from .constants import APP_ID, APP_NAME, APP_VERSION
 from .ui.main_window import MainWindow
 from .ui.theme import apply_theme, make_icon
+from .ui.wheel_guard import install_wheel_guard
 
 AUTO_CHECK_DELAY_MS = 2500
 
@@ -56,8 +57,21 @@ def _self_test() -> int:
         lines.append("[OK] 兼容自检通过")
 
     try:
+        import zhconv
+
+        sample = zhconv.convert("秘密教學", "zh-cn")
+        if sample == "秘密教学":
+            lines.append("[OK] 繁简转换 zhconv 可用（秘密教學 → 秘密教学）")
+        else:
+            exit_code = exit_code or 4
+            lines.append(f"[FAIL] 繁简转换结果异常：{sample}")
+    except Exception as exc:  # noqa: BLE001
+        lines.append(f"[WARN] 繁简转换不可用：缺少 zhconv（{exc}）")
+
+    try:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         app = QApplication.instance() or QApplication([])
+        install_wheel_guard(app)
         apply_theme(app)
         window = MainWindow(AppConfig())
         window.show()
@@ -92,6 +106,7 @@ def main() -> None:
     app.setOrganizationName("jiaozigwz")
     app.setDesktopFileName(APP_ID)
     app.setWindowIcon(make_icon())
+    install_wheel_guard(app)
     apply_theme(app)
 
     cfg = AppConfig.load()

@@ -30,6 +30,7 @@ from ..compat import check_compat, installed_version, version_summary
 from ..config import AppConfig
 from ..constants import CLIENT_IMPLS, IMAGE_SUFFIXES, ZH_NORMALIZATIONS
 from ..updater import UpgradeWorker, UpdateCheckWorker, is_frozen, is_newer
+from ..utils import zhconv_available
 from .theme import set_accent, set_flat
 
 PLUGIN_KEYS = {"img2pdf": "pdf", "zip": "zip", "long_img": "long_img"}
@@ -75,6 +76,12 @@ class SettingsPage(QWidget):
         self.zh_combo = QComboBox()
         for label, value in ZH_NORMALIZATIONS:
             self.zh_combo.addItem(label, value)
+        if not zhconv_available():
+            # 没装 zhconv 时选了也没用，直接禁用并说明原因，避免下载后才在日志里报错。
+            self.zh_combo.setEnabled(False)
+            self.zh_combo.setToolTip(
+                "繁简转换需要 zhconv：pip install zhconv（本项目打包版已内置）"
+            )
 
         layout.addWidget(
             self._group(
@@ -90,6 +97,14 @@ class SettingsPage(QWidget):
         rule_hint.setProperty("role", "muted")
         rule_hint.setWordWrap(True)
         layout.addWidget(rule_hint)
+        if not zhconv_available():
+            zh_hint = QLabel(
+                "繁简转换不可用：当前环境没有 zhconv。源码运行请执行 "
+                ".\\venv\\Scripts\\python.exe -m pip install zhconv；打包版已内置，无需处理。"
+            )
+            zh_hint.setProperty("role", "muted")
+            zh_hint.setWordWrap(True)
+            layout.addWidget(zh_hint)
 
         # -- 网络与性能 -----------------------------------------------
         self.impl_combo = QComboBox()
@@ -435,6 +450,16 @@ class SettingsPage(QWidget):
             except ValueError as exc:
                 QMessageBox.warning(self, "Cookies 格式错误", f"Cookies 需要是 JSON 对象：\n{exc}")
                 return
+
+        if data.get("normalize_zh") and not zhconv_available():
+            QMessageBox.warning(
+                self,
+                "繁简转换不可用",
+                "当前环境没有安装 zhconv，繁简转换会被关闭（下载内容不受影响）。\n\n"
+                "需要该功能请执行：\n.\\venv\\Scripts\\python.exe -m pip install zhconv\n\n"
+                "打包版已内置 zhconv。",
+            )
+            data["normalize_zh"] = ""
 
         for key, value in data.items():
             setattr(self.cfg, key, value)

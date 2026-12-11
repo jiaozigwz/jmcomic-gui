@@ -64,6 +64,15 @@ def shorten(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def zhconv_available() -> bool:
+    """繁简转换依赖 zhconv，源码运行可能没装，打包版已内置。"""
+    try:
+        import zhconv  # noqa: F401
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
 def list_empty_dirs(root: str) -> List[str]:
     """返回 root 下（递归）完全为空的目录，子目录先于父目录。
 
