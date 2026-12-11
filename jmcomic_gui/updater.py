@@ -22,6 +22,11 @@ PYPI_URL = "https://pypi.org/pypi/{package}/json"
 PACKAGE = "jmcomic"
 
 
+def is_frozen() -> bool:
+    """是否运行在 PyInstaller 打包后的 exe 里。"""
+    return bool(getattr(sys, "frozen", False))
+
+
 # ---------------------------------------------------------------- 版本工具
 
 def parse_version(text: str) -> Tuple[int, ...]:
@@ -110,6 +115,13 @@ class UpgradeWorker(QThread):
         self._process: Optional[subprocess.Popen] = None
 
     def run(self) -> None:  # noqa: D102
+        if is_frozen():
+            # 打包版没有可用的 pip 环境，sys.executable 指向 exe 自己。
+            self.done.emit(
+                "打包版无法在程序内升级：请下载新版压缩包替换整个程序文件夹（配置不受影响）", False
+            )
+            return
+
         cmd = upgrade_command(self.package)
         self.log.emit(20, "执行：" + " ".join(cmd))
         creationflags = 0

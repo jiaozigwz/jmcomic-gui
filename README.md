@@ -158,12 +158,44 @@ $env:QT_QPA_PLATFORM="offscreen"
 .\.venv\Scripts\python.exe -c "from PySide6.QtWidgets import QApplication; from jmcomic_gui.config import AppConfig; from jmcomic_gui.ui.main_window import MainWindow; app=QApplication([]); w=MainWindow(AppConfig()); w.show(); app.processEvents(); print('ok')"
 ```
 
-### 打包为 exe（可选）
+### 打包为 exe（给没有 Python 的电脑用）
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install pyinstaller
-.\.venv\Scripts\pyinstaller.exe --noconfirm --windowed --name JMComicGUI --collect-all jmcomic run.py
+# 文件夹版（推荐）：启动快，产物在 dist\JMComicGUI\
+.\.venv\Scripts\python.exe build_exe.py
+
+# 单文件版：只有一个 exe，但每次启动要解包，首次约 5~15 秒
+.\.venv\Scripts\python.exe build_exe.py --onefile
 ```
+
+脚本会自动装 PyInstaller、生成图标、打包并压缩成
+`dist\JMComicGUI-0.1.0-windows-x64.zip`。
+
+**拷到别的电脑**：把 zip 解压到任意目录（例如 `D:\JMComicGUI\`），双击
+`JMComicGUI.exe` 即可，**不需要安装 Python**。也可以给 exe 建个桌面快捷方式。
+
+**打包版的行为差异**
+
+| 项 | 源码运行 | 打包 exe |
+| --- | --- | --- |
+| 检查 jmcomic 新版本 | 可用 | 可用（按钮变成「获取新版」只做提示） |
+| 程序内一键升级 jmcomic | 可用 | 不可用，需下载新版压缩包整体替换 |
+| 配置文件 | `%APPDATA%\jmcomic-gui\config.json` | 相同（换电脑后需要重新设置） |
+| 日志 | `%APPDATA%\jmcomic-gui\logs\` | 相同 |
+
+**部署后自检**（确认包没缺东西，不弹窗）：
+
+```powershell
+.\JMComicGUI.exe --self-test
+# 结果同时写入 %APPDATA%\jmcomic-gui\logs\selftest.txt
+# 退出码 0=正常 2=接口不兼容 3=界面构建失败
+```
+
+**注意**
+
+- exe 未做代码签名，首次运行 Windows SmartScreen 可能提示「未知发布者」，点「更多信息 → 仍要运行」。
+- 杀毒软件可能对 PyInstaller 打包的程序误报，属常见现象。
+- `dist\`、`build\` 已在 `.gitignore` 中，产物不入库；分发时给 zip 即可。
 
 ## 常见问题
 

@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 from ..compat import check_compat, installed_version, version_summary
 from ..config import AppConfig
 from ..constants import CLIENT_IMPLS, IMAGE_SUFFIXES, ZH_NORMALIZATIONS
-from ..updater import UpgradeWorker, UpdateCheckWorker, is_newer
+from ..updater import UpgradeWorker, UpdateCheckWorker, is_frozen, is_newer
 from .theme import set_accent, set_flat
 
 PLUGIN_KEYS = {"img2pdf": "pdf", "zip": "zip", "long_img": "long_img"}
@@ -46,6 +46,7 @@ class SettingsPage(QWidget):
         self._checker = None
         self._upgrader = None
         self._latest = ""
+        self._frozen = is_frozen()
         self._build_ui()
         self._load_from_config()
 
@@ -206,7 +207,7 @@ class SettingsPage(QWidget):
         set_flat(self.check_btn)
         self.check_btn.clicked.connect(lambda: self.check_updates(manual=True))
 
-        self.upgrade_btn = QPushButton("升级 jmcomic")
+        self.upgrade_btn = QPushButton("获取新版" if self._frozen else "升级 jmcomic")
         set_accent(self.upgrade_btn)
         self.upgrade_btn.setEnabled(False)
         self.upgrade_btn.clicked.connect(self._upgrade)
@@ -235,10 +236,17 @@ class SettingsPage(QWidget):
         update_layout.addWidget(self.compat_label)
         layout.addWidget(update_group)
 
-        update_hint = QLabel(
-            "本客户端封装的是 jmcomic 的下载能力：上游发布新版本时，先点「检查更新」，"
-            "有新版再点「升级 jmcomic」，重启后生效。升级后可运行 update.bat 做兼容自检与测试。"
-        )
+        if self._frozen:
+            hint_text = (
+                "当前是打包版：遇到 jmcomic 新版本时，请下载新的客户端压缩包替换整个程序文件夹。"
+                "「检查更新」仍可查看最新版本号。"
+            )
+        else:
+            hint_text = (
+                "本客户端封装的是 jmcomic 的下载能力：上游发布新版本时，先点「检查更新」，"
+                "有新版再点「升级 jmcomic」，重启后生效。升级后可运行 update.bat 做兼容自检与测试。"
+            )
+        update_hint = QLabel(hint_text)
         update_hint.setProperty("role", "muted")
         update_hint.setWordWrap(True)
         layout.addWidget(update_hint)
@@ -590,6 +598,15 @@ class SettingsPage(QWidget):
         self.check_btn.setEnabled(True)
 
     def _upgrade(self) -> None:
+        if self._frozen:
+            QMessageBox.information(
+                self,
+                "打包版",
+                "打包版无法在程序内升级 jmcomic（程序内没有 pip 环境）。\n\n"
+                "请下载新版客户端压缩包，替换整个程序文件夹即可；\n"
+                "你的设置、下载目录与已下载内容都不受影响。",
+            )
+            return
         if self._upgrader is not None and self._upgrader.isRunning():
             return
 
