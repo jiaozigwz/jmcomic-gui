@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass
@@ -98,6 +99,7 @@ class GuiDownloader(JmDownloader):
 
         实测部分章节的 photo.name 直接等于漫画名（例如「秘密教學」），
         按 Pname 保存会让几十话都写进同一个文件夹并互相覆盖。
+        注意本子目录现在带 `-禁漫ID` 后缀，比较和命名都要用去掉后缀的漫画名。
         """
         album = getattr(photo, "from_album", None)
         if album is None:
@@ -114,7 +116,10 @@ class GuiDownloader(JmDownloader):
         else:
             album_name = safe_name(str(getattr(album, "name", "")).split("/")[0])
 
-        if current and norm_key(current) != norm_key(album_name):
+        # 去掉「-1114751」这类编号后缀，得到章节名前缀
+        base_name = re.sub(r"-\d{3,9}$", "", album_name) or album_name
+        targets = {norm_key(album_name), norm_key(base_name)}
+        if current and norm_key(current) not in targets:
             return  # 标题本身有辨识度，保持原样
 
         number = None
@@ -129,7 +134,7 @@ class GuiDownloader(JmDownloader):
             number = getattr(photo, "index", None)
         if number is None:
             return
-        photo.name = f"{album_name} {int(number)}"
+        photo.name = f"{base_name} {int(number)}"
 
     def _drop_empty_photo_dir(self, photo) -> None:
         """章节下载结束后，删除该章节残留的空目录（只删空的）。"""

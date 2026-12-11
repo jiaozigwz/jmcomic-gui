@@ -108,6 +108,7 @@ class PhotoNameFixTest(unittest.TestCase):
     """章节详情标题退化成漫画名时，必须补上序号，避免所有章节写进同一目录。"""
 
     class FakeAlbum:
+        id = "1114751"
         name = "秘密教學 / 秘密の授業"
 
         def __iter__(self):
