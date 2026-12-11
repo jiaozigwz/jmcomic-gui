@@ -206,7 +206,8 @@ class SettingsPage(QWidget):
         layout.addWidget(export_group)
 
         export_hint = QLabel(
-            "PDF 需要 img2pdf，ZIP 使用标准库，长图需要 Pillow；同时启用多种导出时不会删除原图。"
+            "PDF 需要 img2pdf，ZIP 使用标准库，长图需要 Pillow；同时启用多种导出时不会删除原图。\n"
+            "长图只对「章节」任务生效：整本几百章、上万张图拼成一张会耗尽内存，整本下载时会自动跳过长图。"
         )
         export_hint.setProperty("role", "muted")
         export_hint.setWordWrap(True)

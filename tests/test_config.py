@@ -43,6 +43,16 @@ class ConfigTest(unittest.TestCase):
         kwargs = cfg.option_dict("album")["plugins"]["after_album"][0]["kwargs"]
         self.assertTrue(kwargs["delete_original_file"])
 
+    def test_long_img_skipped_for_album(self):
+        cfg = AppConfig()
+        cfg.export_long_img = True
+        album_plugins = cfg.option_dict("album").get("plugins", {}).get("after_album", [])
+        self.assertEqual([p["plugin"] for p in album_plugins], [])
+        photo_plugins = cfg.option_dict("photo")["plugins"]["after_photo"]
+        self.assertEqual([p["plugin"] for p in photo_plugins], ["long_img"])
+        self.assertTrue(cfg.export_warnings("album"))
+        self.assertEqual(cfg.export_warnings("photo"), [])
+
     def test_auth_and_proxy(self):
         cfg = AppConfig()
         cfg.username = "user"

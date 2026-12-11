@@ -180,7 +180,9 @@ class AppConfig:
                     },
                 }
             )
-        if self.export_long_img:
+        if self.export_long_img and kind != "album":
+            # 整本任务不拼长图：几百章、上万张图同时打开会吃光内存（实测 5GB+ 后卡在导出阶段），
+            # 拼成一张也没有阅读价值。长图只在章节任务里导出。
             plugins.append(
                 {
                     "plugin": "long_img",
@@ -196,6 +198,16 @@ class AppConfig:
         # 本子任务在本子下载完后导出，章节任务在章节下载完后导出。
         hook = "after_album" if kind == "album" else "after_photo"
         return {hook: plugins}
+
+    def export_warnings(self, kind: str) -> List[str]:
+        """返回当前配置下需要提醒用户的导出限制。"""
+        warnings: List[str] = []
+        if self.export_long_img and kind == "album":
+            warnings.append(
+                "整本下载不导出长图：上万张图拼成一张会耗尽内存，已自动跳过；"
+                "需要长图请按章节下载。"
+            )
+        return warnings
 
     def option_dict(self, kind: str = "album") -> Dict[str, Any]:
         dic = self.client_dict()

@@ -152,9 +152,12 @@ class GuiDownloader(JmDownloader):
         self._push(force=True)
 
     def after_album(self, album):
-        self._safe(super().after_album, album)
+        # 先把进度推到 100%，再提示导出中：整本导出（PDF/ZIP）可能要几分钟，
+        # 否则进度条会卡在 99% 看起来像死掉。
         with self._lock:
             self._done = self._total
+        self._safe(self._on_progress, 100.0, "下载完成，正在导出/打包…")
+        self._safe(super().after_album, album)
         self._push(force=True)
 
     def before_photo(self, photo):
@@ -257,6 +260,8 @@ class DownloadWorker(QThread):
                         kind, title = self._resolve_kind(task.jm_id)
                     self.task_kind.emit(index, kind, title)
                     self._log(20, f"开始下载 {'本子' if kind == 'album' else '章节'} {task.jm_id}")
+                    for warning in self.cfg.export_warnings(kind):
+                        self._log(30, warning)
 
                     option = self._build_option(kind)
 
