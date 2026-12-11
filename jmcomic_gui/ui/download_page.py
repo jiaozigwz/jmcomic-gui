@@ -576,10 +576,19 @@ class DownloadPage(QWidget):
         self._update_overall()
 
     def _on_task_finished(self, row: int, ok: bool, message: str) -> None:
+        if 0 <= row < len(self.rows):
+            self.rows[row]["message"] = message
         if ok:
             self._set_status(row, STATUS_DONE)
             self._set_progress(row, 100)
-            self._log(20, f"JM{self.rows[row]['id'] if 0 <= row < len(self.rows) else ''} 下载完成")
+            if 0 <= row < len(self.rows) and message and message != "已完成":
+                item = self.table.item(row, COL_STATUS)
+                if item is not None:
+                    item.setText(message)
+                    item.setToolTip(message)
+                self._log(30, f"JM{self.rows[row]['id']}：{message}")
+            else:
+                self._log(20, f"JM{self.rows[row]['id'] if 0 <= row < len(self.rows) else ''} 下载完成")
         elif message == "已取消":
             self._set_status(row, STATUS_CANCELLED)
             self._log(30, f"JM{self.rows[row]['id'] if 0 <= row < len(self.rows) else ''} 已取消")
@@ -612,6 +621,23 @@ class DownloadPage(QWidget):
         else:
             level = 20 if failed == 0 else 40
             self._log(level, f"下载结束：成功 {done}，失败 {failed}")
+            missing = [
+                row
+                for row in self.rows
+                if row.get("message", "").startswith("已完成（缺")
+            ]
+            if missing:
+                detail = "\n".join(
+                    f"· JM{row['id']} {row.get('title', '')}：{row['message']}"
+                    for row in missing
+                )
+                QMessageBox.information(
+                    self,
+                    "下载完成，但有缺话",
+                    "以下本子下载完成，但存在缺话：\n\n"
+                    + detail
+                    + "\n\n具体缺哪几话见右侧日志；可用「预览 → 检查缺号」单独补下。",
+                )
             if self.cfg.open_dir_after_done and done > 0:
                 try:
                     open_path(self.cfg.download_dir)

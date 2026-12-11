@@ -4,11 +4,13 @@ import os
 import tempfile
 import unittest
 
+from pathlib import Path
+
 from jmcomic import JmDownloader
 
 from jmcomic_gui.utils import list_empty_dirs, remove_empty_dirs
 from jmcomic_gui.config import AppConfig, install_album_dir_advice
-from jmcomic_gui.worker import GuiDownloader
+from jmcomic_gui.worker import DownloadWorker, GuiDownloader
 
 
 class EmptyDirTest(unittest.TestCase):
@@ -145,6 +147,51 @@ class PhotoNameFixTest(unittest.TestCase):
         photo.from_album = None
         GuiDownloader._fix_photo_name(photo)
         self.assertEqual(photo.name, "秘密教學")
+
+
+class AlbumMissingTest(unittest.TestCase):
+    """整本下完后应能报出缺了哪几话。"""
+
+    class Photo:
+        def __init__(self, pid, index, name):
+            self.id = pid
+            self.index = index
+            self.name = name
+
+    class Album:
+        save_path = ""
+
+        def __init__(self, path, photos):
+            self.save_path = path
+            self._photos = photos
+
+        def __iter__(self):
+            return iter(self._photos)
+
+    def test_reports_missing_numbers(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("秘密教学 1-3", "秘密教学 4-6", "秘密教学 7-9"):
+                (Path(tmp) / name).mkdir()
+            album = self.Album(
+                tmp,
+                [
+                    self.Photo("a", 1, "秘密教学"),
+                    self.Photo("b", 2, "4-6"),
+                    self.Photo("c", 3, "7-9"),
+                    self.Photo("d", 4, "秘密教学 10"),
+                ],
+            )
+            self.assertEqual(DownloadWorker._missing_chapter_numbers(album), [10])
+
+    def test_complete_album_returns_empty(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "秘密教学 10").mkdir()
+            album = self.Album(tmp, [self.Photo("a", 1, "秘密教学 10")])
+            self.assertEqual(DownloadWorker._missing_chapter_numbers(album), [])
 
 
 if __name__ == "__main__":

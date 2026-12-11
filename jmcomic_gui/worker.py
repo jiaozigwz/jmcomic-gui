@@ -23,6 +23,7 @@ from jmcomic import (
 )
 
 from .config import AppConfig, install_album_dir_advice
+from .organize import first_number, missing_chapters
 from .utils import list_empty_dirs, shorten
 
 # 上游下载器是否具备「先建目录、后补详情」这一行为所需的接口。
@@ -331,6 +332,22 @@ class DownloadWorker(QThread):
                             check_exception=True,
                         )
                         self._report_empty_dirs(index, album)
+                        missing = self._missing_chapter_numbers(album)
+                        if missing:
+                            self._log(
+                                30,
+                                f"本子 {task.jm_id} 下载完成，但缺 {len(missing)} 话："
+                                + "、".join(str(n) for n in missing[:40])
+                                + ("…" if len(missing) > 40 else "")
+                                + "。可在「下载 → 预览 → 检查缺号」里单独补下。",
+                            )
+                            self.task_progress.emit(
+                                index, 100.0, f"已完成（缺 {len(missing)} 话）"
+                            )
+                            self.task_finished.emit(
+                                index, True, f"已完成（缺 {len(missing)} 话，见日志）"
+                            )
+                            continue
                     else:
                         option.download_photo(
                             task.jm_id,
@@ -357,6 +374,32 @@ class DownloadWorker(QThread):
         finally:
             jm_logger.removeHandler(handler)
             self.all_finished.emit(cancelled)
+
+    @staticmethod
+    def _missing_chapter_numbers(album) -> List[int]:
+        """整本下载完后，对比本地目录列出缺失的话号（用于提示用户）。"""
+        root = getattr(album, "save_path", "") or ""
+        if not root or not os.path.isdir(root):
+            return []
+        chapters = []
+        try:
+            for photo in album:
+                chapters.append(
+                    {
+                        "id": str(getattr(photo, "id", "")),
+                        "index": int(getattr(photo, "index", 0) or 0),
+                        "title": str(getattr(photo, "name", "") or ""),
+                    }
+                )
+        except Exception:  # noqa: BLE001
+            return []
+
+        numbers = []
+        for chapter in missing_chapters(root, chapters):
+            number = first_number(chapter["title"]) or chapter["index"]
+            if number:
+                numbers.append(int(number))
+        return sorted(set(numbers))
 
     def _report_empty_dirs(self, index: int, album) -> None:
         """本子下载完后检查有没有章节目录是空的，直接提示用户。"""
