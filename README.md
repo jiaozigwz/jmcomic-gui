@@ -160,11 +160,20 @@ $env:QT_QPA_PLATFORM="offscreen"
 
 ### 打包为 exe（给没有 Python 的电脑用）
 
+两种产物，按「怎么拷」选：
+
+| 方式 | 产物 | 拷到别的电脑 | 启动速度 | 适用 |
+| --- | --- | --- | --- | --- |
+| 文件夹版 | `dist\JMComicGUI\`（153.9 MB） | **整个文件夹**或 zip，缺 `_internal\` 就跑不起来 | 2~3 秒 | 日常用、放固定位置 |
+| 单文件版 | `dist\JMComicGUI.exe`（65.8 MB） | **只拷这一个 exe** | 首次 5~15 秒（每次启动解包到临时目录） | U 盘/临时用、图省事 |
+
+> 注意：文件夹版里的 `JMComicGUI.exe` 只是入口，单独拷走会报缺少 `_internal`。
+
 ```powershell
-# 文件夹版（推荐）：启动快，产物在 dist\JMComicGUI\
+# 文件夹版（推荐）：产物在 dist\JMComicGUI\，并压成 zip
 .\.venv\Scripts\python.exe build_exe.py
 
-# 单文件版：只有一个 exe，但每次启动要解包，首次约 5~15 秒
+# 单文件版：只有一个 exe
 .\.venv\Scripts\python.exe build_exe.py --onefile
 ```
 
