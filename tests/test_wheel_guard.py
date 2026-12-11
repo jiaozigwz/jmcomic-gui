@@ -9,6 +9,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QWheelEvent  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
+    QComboBox,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -74,12 +75,43 @@ class WheelGuardTest(unittest.TestCase):
         wheel(spin, -120)
         self.assertGreater(bar.value(), bar.minimum())
 
-    def test_wheel_works_when_focused(self):
+    def test_wheel_does_not_change_focused_spinbox(self):
         scroll, spin = self._page_with_spin()
         spin.setFocus()
         before = spin.value()
         wheel(spin, -120)
+        # 聚焦后也不允许滚轮改值，避免误操作
+        self.assertEqual(spin.value(), before)
+
+    def test_keyboard_still_changes_value(self):
+        scroll, spin = self._page_with_spin()
+        spin.setFocus()
+        before = spin.value()
+        spin.stepUp()  # 键盘/点击箭头仍可正常改值
         self.assertNotEqual(spin.value(), before)
+
+
+    def test_wheel_does_not_change_combo(self):
+        scroll = QScrollArea()
+        scroll.resize(300, 120)
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        combo = QComboBox()
+        combo.addItems(["全部", "同人", "单本", "韩漫"])
+        combo.setCurrentIndex(1)
+        layout.addWidget(combo)
+        for _ in range(20):
+            layout.addWidget(QWidget())
+        scroll.setWidget(content)
+        scroll.setWidgetResizable(True)
+        scroll.show()
+        content.show()
+        APP.processEvents()
+
+        combo.setFocus()
+        before = combo.currentIndex()
+        wheel(combo, -120)
+        self.assertEqual(combo.currentIndex(), before)
 
 
 if __name__ == "__main__":
