@@ -64,6 +64,47 @@ def shorten(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def list_empty_dirs(root: str) -> List[str]:
+    """返回 root 下（递归）完全为空的目录，子目录先于父目录。
+
+    只统计真正没有任何内容的目录：有文件、有隐藏文件或有非空子目录都不算。
+    """
+    root = os.path.abspath(os.path.expanduser(str(root)))
+    if not os.path.isdir(root):
+        return []
+
+    empty: List[str] = []
+    for current, _dirnames, _filenames in os.walk(root, topdown=False):
+        if os.path.abspath(current) == root:
+            continue
+        try:
+            if not os.listdir(current):
+                empty.append(current)
+        except OSError:
+            continue
+    return empty
+
+
+def remove_empty_dirs(root: str) -> List[str]:
+    """删除 root 下的空目录（含因删空而变空的上级），返回被删除的路径。"""
+    removed: List[str] = []
+    root = os.path.abspath(os.path.expanduser(str(root)))
+    if not os.path.isdir(root):
+        return removed
+
+    for current, _dirnames, _filenames in os.walk(root, topdown=False):
+        if os.path.abspath(current) == root:
+            continue
+        try:
+            if os.listdir(current):
+                continue
+            os.rmdir(current)
+            removed.append(current)
+        except OSError:
+            continue
+    return removed
+
+
 def join_tags(tags: Iterable[str], limit: int = 260) -> str:
     s = "、".join(str(t) for t in tags if t)
     return shorten(s, limit)

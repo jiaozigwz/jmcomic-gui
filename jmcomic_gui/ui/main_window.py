@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date
 
 from PySide6.QtGui import QAction
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import QLabel, QMainWindow, QMessageBox, QTabWidget
 from ..compat import TESTED_JMCOMIC, check_compat, installed_version, version_summary
 from ..config import CONFIG_PATH, AppConfig
 from ..constants import APP_DESC, APP_NAME, APP_VERSION, DISCLAIMER
-from ..utils import open_path
+from ..utils import list_empty_dirs, open_path, remove_empty_dirs
 from .download_page import DownloadPage
 from .search_page import SearchPage
 from .settings_page import SettingsPage
@@ -68,6 +69,11 @@ class MainWindow(QMainWindow):
         file_menu.addAction(open_config)
 
         file_menu.addSeparator()
+        clean_empty = QAction("清理空文件夹…", self)
+        clean_empty.triggered.connect(self.clean_empty_dirs)
+        file_menu.addAction(clean_empty)
+
+        file_menu.addSeparator()
         quit_action = QAction("退出", self)
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
@@ -92,6 +98,43 @@ class MainWindow(QMainWindow):
             open_path(path)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.warning(self, "打开失败", str(exc))
+
+    def clean_empty_dirs(self) -> None:
+        """删除下载目录里没有任何文件的空文件夹（旧版本建目录顺序问题留下的）。"""
+        if self.download_page.is_running():
+            QMessageBox.information(self, "清理空文件夹", "下载进行中，完成后才能清理。")
+            return
+
+        root = self.cfg.download_dir
+        try:
+            empties = list_empty_dirs(root)
+        except OSError as exc:
+            QMessageBox.warning(self, "清理空文件夹", f"扫描失败：{exc}")
+            return
+
+        if not empties:
+            QMessageBox.information(self, "清理空文件夹", f"{root}\n\n没有发现空文件夹。")
+            return
+
+        import os
+
+        preview = "\n".join(name for name in (os.path.basename(p) for p in empties[:8]) if name)
+        extra = f"\n… 共 {len(empties)} 个文件夹" if len(empties) > 8 else ""
+        answer = QMessageBox.question(
+            self,
+            "清理空文件夹",
+            f"在下载目录中发现 {len(empties)} 个空文件夹：\n\n{preview}{extra}\n\n"
+            "只会删除没有任何文件的文件夹，有图片的目录不受影响。确定删除吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        removed = remove_empty_dirs(root)
+        self.download_page.log_view.append(20, f"清理空文件夹：删除 {len(removed)} 个")
+        self.statusBar().showMessage(f"已删除 {len(removed)} 个空文件夹", 8000)
+        QMessageBox.information(self, "清理空文件夹", f"已删除 {len(removed)} 个空文件夹。")
 
     def _show_about(self) -> None:
         version = installed_version()

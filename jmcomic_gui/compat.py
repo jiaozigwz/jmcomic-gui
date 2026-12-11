@@ -62,6 +62,8 @@ def check_compat() -> List[CompatIssue]:
                 "new_jm_client",
                 "download_album",
                 "download_photo",
+                "decide_image_save_dir",
+                "decide_image_batch_count",
             ),
             "JmOption",
             issues,
@@ -78,10 +80,22 @@ def check_compat() -> List[CompatIssue]:
                 "after_photo",
                 "before_image",
                 "after_image",
+                "download_by_photo_detail",
+                "download_by_image_detail",
+                "execute_on_condition",
             ),
             "JmDownloader 回调",
             issues,
         )
+
+    try:
+        from jmcomic.jm_downloader import catch_exception, record_download_duration  # noqa: F401
+        from jmcomic.jm_runtime import JmRuntime
+
+        if not hasattr(JmRuntime, "LEVEL_PHOTO"):
+            issues.append(CompatIssue("下载器运行时", "缺少 JmRuntime.LEVEL_PHOTO"))
+    except Exception as exc:  # noqa: BLE001
+        issues.append(CompatIssue("下载器运行时", f"导入失败：{exc}"))
 
     control_cls = getattr(jmcomic, "DownloadControl", None)
     if control_cls is not None:
@@ -91,7 +105,7 @@ def check_compat() -> List[CompatIssue]:
     if detail_cls is not None:
         _check_attrs(
             detail_cls,
-            ("get_album_detail", "get_photo_detail"),
+            ("get_album_detail", "get_photo_detail", "check_photo"),
             "详情接口",
             issues,
         )

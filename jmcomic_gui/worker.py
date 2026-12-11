@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import tempfile
 import time
 from dataclasses import dataclass
@@ -21,7 +22,13 @@ from jmcomic import (
 )
 
 from .config import AppConfig
-from .utils import shorten
+from .utils import list_empty_dirs, shorten
+
+# 上游下载器是否具备「先建目录、后补详情」这一行为所需的接口。
+# 缺少任一接口时退回上游原行为（只是可能留下空文件夹，不会崩）。
+_PHOTO_DIR_FIX = all(
+    hasattr(JmDownloader, name) for name in ("download_by_photo_detail", "create_client")
+) and hasattr(JmOption, "decide_image_save_dir")
 
 jm_logger = logging.getLogger("jmcomic")
 
@@ -62,6 +69,42 @@ class GuiDownloader(JmDownloader):
         self._chapter_count = 1
         self._last_emit = 0.0
         self._album_mode = False
+
+    if _PHOTO_DIR_FIX:
+        # 上游 download_by_photo_detail 的顺序是：
+        #   photo.save_path = decide_image_save_dir(photo)   ← 此时用的是「相册列表里的章节名」
+        #   client.check_photo(photo)                        ← 详情标题覆盖 photo.name
+        # 之后每张图按新标题算路径，于是旧目录被建出来却永远空着。
+        # 长连载特别明显：列表里叫「10」，详情里叫「秘密教學 10」，
+        # 结果下载目录里一半是空文件夹。
+        # 这里先补全详情再交给上游，目录只会按最终标题建一次。
+        def download_by_photo_detail(self, photo):
+            try:
+                self.client.check_photo(photo)
+            except DownloadCancelledException:
+                raise
+            except Exception:  # noqa: BLE001 - 失败仍交给上游原逻辑记录
+                pass
+            try:
+                return super().download_by_photo_detail(photo)
+            finally:
+                # 章节没下成（详情失败/取消/图片全失败）时，别留下空目录
+                self._drop_empty_photo_dir(photo)
+
+    def _drop_empty_photo_dir(self, photo) -> None:
+        """章节下载结束后，删除该章节残留的空目录（只删空的）。"""
+        try:
+            path = self.option.decide_image_save_dir(photo, ensure_exists=False)
+        except Exception:  # noqa: BLE001
+            return
+        if not path:
+            return
+        try:
+            if os.path.isdir(path) and not os.listdir(path):
+                os.rmdir(path)
+        except OSError:
+            pass
+
 
     # -- 内部工具 -------------------------------------------------
 
@@ -229,12 +272,13 @@ class DownloadWorker(QThread):
                         )
 
                     if kind == "album":
-                        option.download_album(
+                        album = option.download_album(
                             task.jm_id,
                             downloader=factory,
                             control=self.control,
                             check_exception=True,
                         )
+                        self._report_empty_dirs(index, album)
                     else:
                         option.download_photo(
                             task.jm_id,
@@ -261,6 +305,24 @@ class DownloadWorker(QThread):
         finally:
             jm_logger.removeHandler(handler)
             self.all_finished.emit(cancelled)
+
+    def _report_empty_dirs(self, index: int, album) -> None:
+        """本子下载完后检查有没有章节目录是空的，直接提示用户。"""
+        root = getattr(album, "save_path", "") or ""
+        if not root:
+            return
+        try:
+            empties = list_empty_dirs(root)
+        except OSError:
+            return
+        if not empties:
+            return
+        self._log(
+            30,
+            f"本子 {getattr(album, 'id', '')} 下有 {len(empties)} 个空文件夹"
+            "（章节未下成或上次中断留下的），可在「文件 → 清理空文件夹」一键删除。",
+        )
+        self.task_progress.emit(index, 100.0, f"已完成（{len(empties)} 个空文件夹）")
 
     def cancel(self) -> None:
         self.control.cancel("用户取消下载")

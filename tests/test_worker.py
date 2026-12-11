@@ -1,0 +1,107 @@
+"""单元测试：空目录清理与章节目录顺序修复。"""
+
+import os
+import tempfile
+import unittest
+
+from jmcomic import JmDownloader
+
+from jmcomic_gui.utils import list_empty_dirs, remove_empty_dirs
+from jmcomic_gui.worker import GuiDownloader
+
+
+class EmptyDirTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _mkdir(self, *parts):
+        path = os.path.join(self.root, *parts)
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def test_list_finds_only_really_empty_dirs(self):
+        self._mkdir("empty")
+        self._mkdir("outer", "inner_empty")
+        with open(os.path.join(self._mkdir("full"), "00001.webp"), "wb") as fp:
+            fp.write(b"x")
+        with open(os.path.join(self._mkdir("hidden"), ".keep"), "wb") as fp:
+            fp.write(b"x")
+
+        found = {os.path.relpath(p, self.root) for p in list_empty_dirs(self.root)}
+        self.assertEqual(found, {"empty", os.path.join("outer", "inner_empty")})
+
+    def test_remove_reports_only_deleted(self):
+        self._mkdir("empty")
+        self._mkdir("outer", "inner_empty")
+        keep = self._mkdir("full")
+        with open(os.path.join(keep, "00001.webp"), "wb") as fp:
+            fp.write(b"x")
+
+        removed = remove_empty_dirs(self.root)
+        # 内层删空后外层也变空，一并删除
+        self.assertEqual(len(removed), 3)
+        self.assertTrue(os.path.isdir(keep))
+        self.assertEqual(os.listdir(self.root), ["full"])
+
+    def test_missing_root_is_noop(self):
+        missing = os.path.join(self.root, "nope")
+        self.assertEqual(list_empty_dirs(missing), [])
+        self.assertEqual(remove_empty_dirs(missing), [])
+
+
+class PhotoDirOrderTest(unittest.TestCase):
+    """上游先建目录再补详情，这里必须先 check_photo 再交给上游。"""
+
+    def test_check_photo_runs_before_super(self):
+        order = []
+
+        class SimplePhoto:
+            name = "11"
+
+        class FakeClient:
+            def check_photo(self, photo):
+                order.append("check_photo")
+                photo.name = "秘密教學 11"
+
+        downloader = object.__new__(GuiDownloader)
+        downloader.client = FakeClient()
+
+        original = JmDownloader.download_by_photo_detail
+        JmDownloader.download_by_photo_detail = lambda self, photo: order.append(
+            ("super", photo.name)
+        )
+        try:
+            downloader.download_by_photo_detail(SimplePhoto())
+        finally:
+            JmDownloader.download_by_photo_detail = original
+
+        self.assertEqual(order[0], "check_photo")
+        self.assertEqual(order[1], ("super", "秘密教學 11"))
+
+    def test_super_still_handles_failed_check(self):
+        order = []
+
+        class FakeClient:
+            def check_photo(self, photo):
+                raise ValueError("章节详情接口挂了")
+
+        downloader = object.__new__(GuiDownloader)
+        downloader.client = FakeClient()
+
+        original = JmDownloader.download_by_photo_detail
+        JmDownloader.download_by_photo_detail = lambda self, photo: order.append("super")
+        try:
+            downloader.download_by_photo_detail(object())
+        finally:
+            JmDownloader.download_by_photo_detail = original
+
+        # 详情失败不能让整本中断，仍要交给上游按原逻辑记录失败
+        self.assertEqual(order, ["super"])
+
+
+if __name__ == "__main__":
+    unittest.main()
