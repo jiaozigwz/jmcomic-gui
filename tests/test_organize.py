@@ -12,6 +12,7 @@ from jmcomic_gui.organize import (
     clean_chapter_title,
     first_number,
     guess_album_id,
+    missing_chapters,
     safe_name,
     set_item_target,
     undo_log,
@@ -196,6 +197,23 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(Path(plan.album_dir), self.root)
         chapter = [i for i in plan.todo if i.kind == "chapter"][0]
         self.assertEqual(Path(chapter.dst).parent, self.root)
+
+    def test_missing_chapters(self):
+        album_dir = self.root / "秘密教学"
+        for name in ("秘密教学 1", "秘密教学 4", "秘密教学 10", "秘密教学 12"):
+            make_chapter(album_dir, name)
+        chapters = [
+            {"id": "a", "index": 1, "title": "秘密教学"},
+            {"id": "b", "index": 2, "title": "4-6"},
+            {"id": "c", "index": 3, "title": "秘密教学 10"},
+            {"id": "d", "index": 4, "title": "秘密教学 11"},
+            {"id": "e", "index": 5, "title": "秘密教学 12"},
+        ]
+        missing = missing_chapters(album_dir, chapters)
+        self.assertEqual([c["id"] for c in missing], ["d"])
+
+        # 目录不存在时全部算缺失
+        self.assertEqual(len(missing_chapters(self.root / "nope", chapters)), 5)
 
 
 if __name__ == "__main__":

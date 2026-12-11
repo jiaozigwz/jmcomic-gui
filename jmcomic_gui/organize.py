@@ -368,6 +368,34 @@ def set_item_target(plan: Plan, item: PlanItem, new_name: str) -> tuple[bool, st
     return True, ""
 
 
+# ---------------------------------------------------------------- 缺号检查
+
+
+def folder_numbers(folder: str | Path) -> set:
+    """目录下各个章节目录的序号集合。"""
+    root = Path(folder)
+    numbers = set()
+    if not root.is_dir():
+        return numbers
+    for path in root.iterdir():
+        if path.is_dir():
+            number = first_number(path.name)
+            if number is not None:
+                numbers.add(number)
+    return numbers
+
+
+def missing_chapters(folder: str | Path, chapters: Sequence[dict]) -> List[dict]:
+    """对比本地目录与章节列表，返回缺失的章节（按标题里的序号比对）。"""
+    local = folder_numbers(folder)
+    missing = []
+    for chapter in chapters:
+        number = first_number(chapter.get("title", "")) or int(chapter.get("index") or 0)
+        if number and number not in local:
+            missing.append(chapter)
+    return missing
+
+
 # ---------------------------------------------------------------- 执行/撤销
 
 

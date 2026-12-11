@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 from PySide6.QtCore import Qt, Signal
@@ -24,7 +25,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
 from ..config import AppConfig
 from ..constants import (
     KIND_LABELS,
@@ -34,6 +34,7 @@ from ..constants import (
     STATUS_RUNNING,
     STATUS_WAITING,
 )
+from ..organize import first_number, missing_chapters, norm_key
 from ..utils import open_path, parse_id_entries, shorten
 from ..worker import DownloadTask, DownloadWorker, PreviewWorker
 from .log_view import LogView
@@ -123,6 +124,8 @@ class DownloadPage(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.card = PreviewCard()
         self.card.add_requested.connect(self._on_card_add)
+        self.card.chapters_add_requested.connect(self._on_card_chapters_add)
+        self.card.check_missing_requested.connect(self._on_check_missing)
         scroll.setWidget(self.card)
         layout.addWidget(scroll, 1)
 
@@ -400,6 +403,72 @@ class DownloadPage(QWidget):
     def _on_card_add(self, kind: str, jm_id: str) -> None:
         data = self.card.current_data() or {}
         self.add_entries([(kind, jm_id, data.get("title", ""))])
+
+    def _on_card_chapters_add(self, ids) -> None:
+        data = self.card.current_data() or {}
+        album_title = str(data.get("title", "")).split("/")[0].strip()
+        entries = [("photo", str(i), album_title) for i in ids]
+        self.add_entries(entries)
+
+    def _on_check_missing(self) -> None:
+        data = self.card.current_data() or {}
+        if data.get("kind") != "album":
+            QMessageBox.information(self, "检查缺号", "请先预览一个本子（不是单个章节）。")
+            return
+
+        album_title = str(data.get("title", "")).split("/")[0].strip()
+        folder = self._find_album_folder(album_title)
+        if folder is None:
+            QMessageBox.information(
+                self,
+                "检查缺号",
+                f"下载目录里还没有「{album_title or '该本子'}」的文件夹。\n"
+                "可以先下载，或确认「保存目录」是否正确。",
+            )
+            return
+
+        local = set()
+        for path in folder.iterdir():
+            if not path.is_dir():
+                continue
+            number = first_number(path.name)
+            if number is not None:
+                local.add(number)
+
+        missing = missing_chapters(folder, self.card.chapter_entries())
+
+        if not missing:
+            self._log(20, f"「{album_title}」本地章节连续，没有缺号")
+            QMessageBox.information(self, "检查缺号", "本地章节序号连续，没有缺号。")
+            return
+
+        checked = self.card.check_by_ids([c["id"] for c in missing])
+        self._log(
+            30,
+            f"「{album_title}」缺 {checked} 话："
+            + "、".join(str(first_number(c["title"]) or c["index"]) for c in missing[:40])
+            + ("…" if len(missing) > 40 else ""),
+        )
+        QMessageBox.information(
+            self,
+            "检查缺号",
+            f"发现 {checked} 话缺失，已在章节列表中勾选。\n"
+            "确认后点「下载选中章节」即可只补这些章节。",
+        )
+
+    def _find_album_folder(self, album_title: str):
+        album_title = str(album_title or "").split("/")[0].strip()
+        if not album_title:
+            return None
+        root = Path(self.cfg.download_dir)
+        if not root.is_dir():
+            return None
+        want = norm_key(album_title)
+        for entry in root.iterdir():
+            if entry.is_dir() and norm_key(entry.name) == want:
+                return entry
+        # 兼容手改过名字的目录：取包含最多同名章节的目录
+        return None
 
     def _remove_selected(self) -> None:
         if self._worker is not None and self._worker.isRunning():

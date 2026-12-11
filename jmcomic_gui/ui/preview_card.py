@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QPushButton,
     QSizePolicy,
     QStackedLayout,
@@ -20,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..constants import KIND_LABELS
 from ..utils import join_tags, shorten
-from .theme import set_accent
+from .theme import set_accent, set_flat
 
 COVER_W, COVER_H = 148, 208
 
@@ -66,6 +67,8 @@ def _rounded_cover(source: QPixmap) -> QPixmap:
 
 class PreviewCard(QWidget):
     add_requested = Signal(str, str)  # kind, id
+    chapters_add_requested = Signal(list)  # [photo_id, ...]
+    check_missing_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -151,9 +154,34 @@ class PreviewCard(QWidget):
         content_layout.addLayout(top)
 
         self.chapters = QListWidget()
-        self.chapters.setMaximumHeight(118)
+        self.chapters.setMaximumHeight(150)
         self.chapters.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         content_layout.addWidget(self.chapters)
+
+        self.chapter_bar_widget = QWidget()
+        chapter_bar = QHBoxLayout(self.chapter_bar_widget)
+        chapter_bar.setContentsMargins(0, 0, 0, 0)
+        chapter_bar.setSpacing(6)
+        self.select_all_btn = QPushButton("全选")
+        set_flat(self.select_all_btn)
+        self.select_all_btn.clicked.connect(lambda: self._check_all(True))
+        chapter_bar.addWidget(self.select_all_btn)
+
+        self.select_none_btn = QPushButton("全不选")
+        set_flat(self.select_none_btn)
+        self.select_none_btn.clicked.connect(lambda: self._check_all(False))
+        chapter_bar.addWidget(self.select_none_btn)
+
+        self.missing_btn = QPushButton("检查缺号")
+        set_flat(self.missing_btn)
+        self.missing_btn.clicked.connect(self.check_missing_requested.emit)
+        chapter_bar.addWidget(self.missing_btn)
+
+        chapter_bar.addStretch(1)
+        self.add_chapters_btn = QPushButton("下载选中章节")
+        self.add_chapters_btn.clicked.connect(self._on_add_chapters)
+        chapter_bar.addWidget(self.add_chapters_btn)
+        content_layout.addWidget(self.chapter_bar_widget)
 
         bottom = QHBoxLayout()
         bottom.addStretch(1)
@@ -237,8 +265,16 @@ class PreviewCard(QWidget):
         chapter_list = data.get("chapters") or []
         for item in chapter_list[:500]:
             index = item.get("index") or ""
-            self.chapters.addItem(f"{index}. {shorten(item.get('title', ''), 60)}  ({item.get('id', '')})")
-        self.chapters.setVisible(bool(chapter_list) and kind == "album")
+            text = f"{index}. {shorten(item.get('title', ''), 60)}  ({item.get('id', '')})"
+            row = QListWidgetItem(text)
+            row.setFlags(row.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            row.setCheckState(Qt.CheckState.Unchecked)
+            row.setData(Qt.ItemDataRole.UserRole, str(item.get("id", "")))
+            row.setData(Qt.ItemDataRole.UserRole + 1, item.get("index"))
+            self.chapters.addItem(row)
+        visible = bool(chapter_list) and kind == "album"
+        self.chapters.setVisible(visible)
+        self.chapter_bar_widget.setVisible(visible)
 
         cover_path = data.get("cover") or ""
         pixmap = QPixmap(cover_path) if cover_path else QPixmap()
@@ -253,3 +289,64 @@ class PreviewCard(QWidget):
         if not self._data:
             return
         self.add_requested.emit(self._data.get("kind", "album"), str(self._data.get("id", "")))
+
+    # ------------------------------------------------- 章节多选下载
+
+    def _check_all(self, checked: bool) -> None:
+        state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+        for i in range(self.chapters.count()):
+            self.chapters.item(i).setCheckState(state)
+
+    def selected_chapter_ids(self) -> list:
+        ids = []
+        for i in range(self.chapters.count()):
+            item = self.chapters.item(i)
+            if item.checkState() == Qt.CheckState.Checked:
+                ids.append(str(item.data(Qt.ItemDataRole.UserRole)))
+        return ids
+
+    def _on_add_chapters(self) -> None:
+        ids = self.selected_chapter_ids()
+        if ids:
+            self.chapters_add_requested.emit(ids)
+
+    def check_chapter(self, chapter_id: str) -> bool:
+        for i in range(self.chapters.count()):
+            item = self.chapters.item(i)
+            if str(item.data(Qt.ItemDataRole.UserRole)) == str(chapter_id):
+                item.setCheckState(Qt.CheckState.Checked)
+                return True
+        return False
+
+    def chapter_ids(self) -> dict:
+        """返回 {章节序号: 章节 id}，用于缺号比对。"""
+        result = {}
+        for i in range(self.chapters.count()):
+            item = self.chapters.item(i)
+            index = item.data(Qt.ItemDataRole.UserRole + 1)
+            if index is not None:
+                result[int(index)] = str(item.data(Qt.ItemDataRole.UserRole))
+        return result
+
+    def chapter_entries(self) -> list:
+        """返回 [{id, index, title}]，供缺号比对。"""
+        data = self._data or {}
+        chapters = data.get("chapters") or []
+        return [
+            {
+                "id": str(item.get("id", "")),
+                "index": int(item.get("index") or 0),
+                "title": str(item.get("title", "")),
+            }
+            for item in chapters
+        ]
+
+    def check_by_ids(self, ids) -> int:
+        wanted = {str(i) for i in ids}
+        checked = 0
+        for i in range(self.chapters.count()):
+            item = self.chapters.item(i)
+            if str(item.data(Qt.ItemDataRole.UserRole)) in wanted:
+                item.setCheckState(Qt.CheckState.Checked)
+                checked += 1
+        return checked
