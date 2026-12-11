@@ -48,6 +48,21 @@ class ConfigTest(unittest.TestCase):
         advice = JmModuleConfig.AFIELD_ADVICE["title"]
         self.assertEqual(advice(FakeAlbum()), "秘密教學")
 
+    def test_album_dir_advice_reuses_existing_folder(self):
+        from jmcomic import JmModuleConfig
+
+        from jmcomic_gui.config import install_album_dir_advice
+
+        class FakeAlbum:
+            name = "秘密教學 / 秘密の授業"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "秘密教學").mkdir()
+            install_album_dir_advice("", tmp)
+            advice = JmModuleConfig.AFIELD_ADVICE["title"]
+            # 已有繁体文件夹时不再新建简体目录
+            self.assertEqual(advice(FakeAlbum()), "秘密教學")
+
     def test_album_plugins_use_album_hook(self):
         cfg = AppConfig()
         cfg.export_pdf = True

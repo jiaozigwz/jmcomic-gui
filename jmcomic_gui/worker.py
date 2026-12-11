@@ -85,11 +85,51 @@ class GuiDownloader(JmDownloader):
                 raise
             except Exception:  # noqa: BLE001 - 失败仍交给上游原逻辑记录
                 pass
+            self._fix_photo_name(photo)
             try:
                 return super().download_by_photo_detail(photo)
             finally:
                 # 章节没下成（详情失败/取消/图片全失败）时，别留下空目录
                 self._drop_empty_photo_dir(photo)
+
+    @staticmethod
+    def _fix_photo_name(photo) -> None:
+        """章节详情没给标题（返回的是漫画名）时，补成「漫画名 + 序号」。
+
+        实测部分章节的 photo.name 直接等于漫画名（例如「秘密教學」），
+        按 Pname 保存会让几十话都写进同一个文件夹并互相覆盖。
+        """
+        album = getattr(photo, "from_album", None)
+        if album is None:
+            return
+        current = str(getattr(photo, "name", "") or "").strip()
+
+        from jmcomic import JmModuleConfig
+
+        from .organize import first_number, norm_key, safe_name
+
+        advice = JmModuleConfig.AFIELD_ADVICE.get("title")
+        if advice is not None:
+            album_name = str(advice(album))
+        else:
+            album_name = safe_name(str(getattr(album, "name", "")).split("/")[0])
+
+        if current and norm_key(current) != norm_key(album_name):
+            return  # 标题本身有辨识度，保持原样
+
+        number = None
+        try:
+            for item in album:
+                if str(getattr(item, "id", "")) == str(getattr(photo, "id", "")):
+                    number = first_number(getattr(item, "name", ""))
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+        if number is None:
+            number = getattr(photo, "index", None)
+        if number is None:
+            return
+        photo.name = f"{album_name} {int(number)}"
 
     def _drop_empty_photo_dir(self, photo) -> None:
         """章节下载结束后，删除该章节残留的空目录（只删空的）。"""
@@ -228,7 +268,7 @@ class DownloadWorker(QThread):
 
     def _build_option(self, kind: str) -> JmOption:
         # 生成 option 前先装好「本子目录只用漫画标题」的规则
-        install_album_dir_advice(self.cfg.normalize_zh)
+        install_album_dir_advice(self.cfg.normalize_zh, self.cfg.download_dir)
         return JmOption.construct(self.cfg.option_dict(kind))
 
     def _resolve_kind(self, jm_id: str) -> tuple[str, str]:

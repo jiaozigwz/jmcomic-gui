@@ -7,6 +7,7 @@ import unittest
 from jmcomic import JmDownloader
 
 from jmcomic_gui.utils import list_empty_dirs, remove_empty_dirs
+from jmcomic_gui.config import AppConfig, install_album_dir_advice
 from jmcomic_gui.worker import GuiDownloader
 
 
@@ -101,6 +102,48 @@ class PhotoDirOrderTest(unittest.TestCase):
 
         # 详情失败不能让整本中断，仍要交给上游按原逻辑记录失败
         self.assertEqual(order, ["super"])
+
+
+class PhotoNameFixTest(unittest.TestCase):
+    """章节详情标题退化成漫画名时，必须补上序号，避免所有章节写进同一目录。"""
+
+    class FakeAlbum:
+        name = "秘密教學 / 秘密の授業"
+
+        def __iter__(self):
+            return iter(
+                [
+                    type("P", (), {"id": "317333", "name": "113"})(),
+                    type("P", (), {"id": "331441", "name": "121"})(),
+                ]
+            )
+
+    class FakePhoto:
+        index = 113
+
+        def __init__(self, pid, name):
+            self.id = pid
+            self.name = name
+            self.from_album = PhotoNameFixTest.FakeAlbum()
+
+    def setUp(self):
+        install_album_dir_advice("")
+
+    def test_degenerate_name_gets_number(self):
+        photo = self.FakePhoto("317333", "秘密教學")
+        GuiDownloader._fix_photo_name(photo)
+        self.assertEqual(photo.name, "秘密教学 113")
+
+    def test_normal_name_is_kept(self):
+        photo = self.FakePhoto("331441", "秘密教學 121")
+        GuiDownloader._fix_photo_name(photo)
+        self.assertEqual(photo.name, "秘密教學 121")
+
+    def test_no_album_is_noop(self):
+        photo = self.FakePhoto("x", "秘密教學")
+        photo.from_album = None
+        GuiDownloader._fix_photo_name(photo)
+        self.assertEqual(photo.name, "秘密教學")
 
 
 if __name__ == "__main__":
