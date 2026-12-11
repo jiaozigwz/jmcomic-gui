@@ -1,12 +1,18 @@
 @echo off
-chcp 65001 >nul
+chcp 936 >nul 2>&1
 cd /d "%~dp0"
-if not exist ".venv\Scripts\pythonw.exe" (
-    echo æœªæ‰¾åˆ°è™šæ‹Ÿç¯å¢ƒ .venv
-    echo è¯·å…ˆæ‰§è¡Œï¼š
-    echo     python -m venv .venv
-    echo     .venv\Scripts\python.exe -m pip install -r requirements.txt
-    pause
-    exit /b 1
-)
-start "" ".venv\Scripts\pythonw.exe" run.py
+set "PYW=%~dp0.venv\Scripts\pythonw.exe"
+if exist "%PYW%" goto run
+echo.
+echo  [´íÎó] Ã»ÓĞÕÒµ½ĞéÄâ»·¾³ .venv
+echo.
+echo  ÇëÔÚ±¾Ä¿Â¼Ö´ĞĞÏÂÃæÁ½ÌõÃüÁîºóÔÙÊÔ£º
+echo      python -m venv .venv
+echo      .venv\Scripts\python.exe -m pip install -r requirements.txt
+echo.
+pause
+exit /b 1
+
+:run
+start "JMComic GUI" "%PYW%" "%~dp0run.py"
+exit /b 0
