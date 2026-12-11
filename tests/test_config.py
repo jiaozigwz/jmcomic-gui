@@ -37,16 +37,17 @@ class ConfigTest(unittest.TestCase):
         from jmcomic_gui.config import install_album_dir_advice
 
         class FakeAlbum:
+            id = "1114751"
             name = "秘密教學 / 秘密の授業"
 
         install_album_dir_advice("")
         advice = JmModuleConfig.AFIELD_ADVICE["title"]
-        # 默认转简体，且只取斜杠前的漫画名
-        self.assertEqual(advice(FakeAlbum()), "秘密教学")
+        # 默认转简体、只取斜杠前第一段，并拼上本子 id
+        self.assertEqual(advice(FakeAlbum()), "秘密教学-1114751")
 
         install_album_dir_advice("zh-tw")
         advice = JmModuleConfig.AFIELD_ADVICE["title"]
-        self.assertEqual(advice(FakeAlbum()), "秘密教學")
+        self.assertEqual(advice(FakeAlbum()), "秘密教學-1114751")
 
     def test_album_dir_advice_reuses_existing_folder(self):
         from jmcomic import JmModuleConfig
@@ -54,14 +55,22 @@ class ConfigTest(unittest.TestCase):
         from jmcomic_gui.config import install_album_dir_advice
 
         class FakeAlbum:
+            id = "1114751"
             name = "秘密教學 / 秘密の授業"
 
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "秘密教學").mkdir()
             install_album_dir_advice("", tmp)
             advice = JmModuleConfig.AFIELD_ADVICE["title"]
-            # 已有繁体文件夹时不再新建简体目录
+            # 已有旧命名文件夹时不再新建
             self.assertEqual(advice(FakeAlbum()), "秘密教學")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "秘密教學-1114751").mkdir()
+            install_album_dir_advice("", tmp)
+            advice = JmModuleConfig.AFIELD_ADVICE["title"]
+            # 新命名文件夹优先复用
+            self.assertEqual(advice(FakeAlbum()), "秘密教學-1114751")
 
     def test_album_plugins_use_album_hook(self):
         cfg = AppConfig()

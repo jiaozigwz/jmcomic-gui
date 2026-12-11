@@ -70,6 +70,18 @@ class FindAlbumFolderTest(unittest.TestCase):
             self.assertEqual(found.name, "秘密教學")
             page.deleteLater()
 
+    def test_id_suffix_match(self):
+        from jmcomic_gui.ui.download_page import DownloadPage
+        from jmcomic_gui.config import AppConfig
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "秘密教学-1114751").mkdir()
+            page = DownloadPage(AppConfig(download_dir=tmp))
+            found = page._find_album_folder("秘密教学 / 秘密の授业")
+            self.assertIsNotNone(found)
+            self.assertEqual(found.name, "秘密教学-1114751")
+            page.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

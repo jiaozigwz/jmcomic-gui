@@ -1,13 +1,13 @@
 """下载目录整理：把杂乱的章节目录统一成模板甲。
 
-模板甲（本子标题 + 序号）：
-    JM<本子id> <本子标题>/
+模板甲（漫画名-禁漫ID / 漫画名 序号）：
+    秘密教学-1114751/
         秘密教学 1/
             00001.jpg ...
         秘密教学 2/
         ...
-        [JM<本子id>]<本子标题>.pdf
-        [JM<本子id>]<本子标题>.zip
+        [JM1114751]秘密教學 _ 秘密の授業.pdf
+        [JM1114751]秘密教學 _ 秘密の授業.zip
 
 设计原则：
 - 只重命名/移动，不删除任何内容；空目录只报告不处理。
@@ -80,8 +80,14 @@ def first_number(name: str) -> Optional[int]:
 
 
 def chapter_folder_name(album_title: str, number: int, original: str) -> str:
-    """章节目录名：<本子标题> <序号>，例：秘密教学 11。"""
+    """章节目录名：<本子标题> <序号>，例：秘密教学 11。
+
+    合章目录（如「4-6」「7-9」）保留区间，避免把两话的内容标成一话。
+    """
     if album_title:
+        span = re.search(r"(\d{1,4})\s*[-–~]\s*(\d{1,4})", original)
+        if span:
+            return f"{safe_name(album_title)} {int(span.group(1))}-{int(span.group(2))}"
         return f"{safe_name(album_title)} {number}"
     return clean_chapter_title(original, number)
 
@@ -234,8 +240,11 @@ def build_plan(
     title = album.title if album is not None else ""
     # 本子名里常带「A / B」双语标题，目录名只取第一段
     album_title = safe_name(title.split("/")[0]) if title else ""
-    # 下载与整理统一：本子目录就用漫画名，例如「秘密教学」
-    album_dir_name = album_title
+    # 下载与整理统一：本子目录 = 「漫画名-禁漫编号」，例如「秘密教学-1114751」
+    if album_title and inferred:
+        album_dir_name = f"{album_title}-{inferred}"
+    else:
+        album_dir_name = album_title
     album_dir = root_path / album_dir_name if album_dir_name else root_path
 
     index_by_name: Dict[str, int] = {}

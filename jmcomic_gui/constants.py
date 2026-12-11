@@ -2,7 +2,7 @@
 
 APP_NAME = "JMComic GUI"
 APP_ID = "jmcomic-gui"
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.6.0"
 APP_DESC = "JMComic 的图形界面客户端"
 
 # (显示文本, jmcomic 参数值)

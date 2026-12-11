@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
@@ -465,9 +466,12 @@ class DownloadPage(QWidget):
             return None
         want = norm_key(album_title)
         for entry in root.iterdir():
-            if entry.is_dir() and norm_key(entry.name) == want:
+            if not entry.is_dir():
+                continue
+            # 兼容「秘密教学」「秘密教学-1114751」两种命名
+            base = re.sub(r"-\d{3,9}$", "", entry.name)
+            if norm_key(entry.name) == want or norm_key(base) == want:
                 return entry
-        # 兼容手改过名字的目录：取包含最多同名章节的目录
         return None
 
     def _remove_selected(self) -> None:

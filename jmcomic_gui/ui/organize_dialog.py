@@ -97,7 +97,7 @@ class OrganizeDialog(QDialog):
         layout.addLayout(title_row)
 
         hint = QLabel(
-            "模板：<本子标题>/<本子标题> <序号>（例：秘密教学/秘密教学 1）。"
+            "模板：<本子标题>-<禁漫ID>/<本子标题> <序号>（例：秘密教学-1114751/秘密教学 1）。"
             "「整理后」列可双击直接改名；PDF、ZIP 一起收进本子目录。只重命名和移动，不删除内容。"
         )
         hint.setProperty("role", "muted")

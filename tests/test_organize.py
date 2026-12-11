@@ -63,6 +63,9 @@ class TextTest(unittest.TestCase):
     def test_chapter_folder_name(self):
         # 有本子标题：统一成「本子标题 + 序号」
         self.assertEqual(chapter_folder_name("秘密教学", 11, "乱七八糟的名字"), "秘密教学 11")
+        # 合章目录保留区间
+        self.assertEqual(chapter_folder_name("秘密教学", 4, "秘密教学 4-6"), "秘密教学 4-6")
+        self.assertEqual(chapter_folder_name("秘密教学", 7, "秘密教學_7-9"), "秘密教学 7-9")
         # 没有本子标题：退回清洗后的原名
         self.assertEqual(
             chapter_folder_name("", 11, "秘密教學_第11話 - 某标题"), "秘密教學 某标题"
@@ -89,7 +92,7 @@ class PlanTest(unittest.TestCase):
 
         plan = build_plan(str(self.root), album=self.album)
 
-        album_dir = self.root / "秘密教学"
+        album_dir = self.root / "秘密教学-1114751"
         chapter_targets = {Path(i.dst).name for i in plan.todo if i.kind == "chapter"}
         self.assertEqual(
             chapter_targets,
@@ -127,7 +130,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(kinds.count("skip"), 2)
 
     def test_existing_album_dir_is_normalized_in_place(self):
-        album_dir = self.root / "秘密教学"
+        album_dir = self.root / "秘密教学-1114751"
         make_chapter(album_dir, "秘密教学 11")
         (self.root / "[JM1114751]秘密教学.pdf").write_bytes(b"pdf")
 
@@ -148,18 +151,18 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(plan.notes)
 
     def test_chapter_named_like_album_is_nested(self):
-        # 第 1 话目录本身就叫「秘密教学」，和本子目录同名
+        # 第 1 话目录叫「秘密教学」，本子目录叫「秘密教学-1114751」
         make_chapter(self.root, "秘密教学", 3)
         make_chapter(self.root, "秘密教学 10", 2)
 
         plan = build_plan(str(self.root), album=self.album)
         targets = {Path(i.src).name: Path(i.dst) for i in plan.todo if i.kind == "chapter"}
-        self.assertEqual(targets["秘密教学"], self.root / "秘密教学" / "秘密教学 1")
-        self.assertEqual(targets["秘密教学 10"], self.root / "秘密教学" / "秘密教学 10")
+        album_dir = self.root / "秘密教学-1114751"
+        self.assertEqual(targets["秘密教学"], album_dir / "秘密教学 1")
+        self.assertEqual(targets["秘密教学 10"], album_dir / "秘密教学 10")
 
         done, log = apply_plan(plan)
         self.assertEqual(done, 2)
-        album_dir = self.root / "秘密教学"
         self.assertTrue((album_dir / "秘密教学 1" / "00001.jpg").exists())
         self.assertTrue((album_dir / "秘密教学 10" / "00001.jpg").exists())
 

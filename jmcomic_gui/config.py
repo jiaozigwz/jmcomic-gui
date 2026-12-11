@@ -223,14 +223,14 @@ class AppConfig:
 
 
 def install_album_dir_advice(normalize_zh: str = "", download_dir: str = "") -> None:
-    """让本子目录名 = 干净的漫画标题（去掉「A / B」双语后半段）。
+    """让本子目录名 = 「漫画名-禁漫编号」，例如「秘密教学-1114751」。
 
     jmcomic 的 `Atitle` 直接取 album.name，长连载常是「秘密教學 / 秘密の授業」，
-    斜杠会被替换成下划线，结果目录叫「秘密教學 _ 秘密の授業」。
-    这里通过 AFIELD_ADVICE 覆写 title 字段的取值：只保留第一段，并按设置做繁简转换。
+    斜杠会被替换成下划线；这里通过 AFIELD_ADVICE 覆写 title 字段：
+    只取第一段、统一繁简、拼上本子 id。
 
-    如果下载目录里已经有同一本子的文件夹（例如手工命名成繁体），优先复用它的名字，
-    避免同一部漫画出现「秘密教學」「秘密教学」两个文件夹。
+    如果下载目录里已经有同一本子的文件夹（例如旧版命名的「秘密教学」），
+    优先复用它的名字，避免同一部漫画出现多个文件夹。
     """
     from pathlib import Path
 
@@ -251,6 +251,7 @@ def install_album_dir_advice(normalize_zh: str = "", download_dir: str = "") -> 
     def album_title(album) -> str:
         title = str(getattr(album, "name", "") or "")
         head = title.split("/")[0].strip() or title.strip()
+        album_id = str(getattr(album, "id", "") or "").strip()
         raw = safe_name(head)
         converted = raw
         try:  # 默认统一简体，和章节详情标题的写法保持一致
@@ -259,11 +260,15 @@ def install_album_dir_advice(normalize_zh: str = "", download_dir: str = "") -> 
             converted = safe_name(zhconv.convert(head, normalize_zh or "zh-cn"))
         except Exception:  # noqa: BLE001
             pass
-        # 已有文件夹优先（繁简/大小写不敏感）
-        for candidate in (raw, converted):
+
+        with_id = [f"{converted}-{album_id}", f"{raw}-{album_id}"] if album_id else []
+        # 已有文件夹优先：先找「名字-id」，再兼容旧的不带 id 的命名
+        for candidate in (*with_id, raw, converted):
             hit = existing.get(norm_key(candidate))
             if hit:
                 return hit
+        if album_id:
+            return with_id[0]
         return converted or raw
 
     JmModuleConfig.AFIELD_ADVICE["title"] = album_title

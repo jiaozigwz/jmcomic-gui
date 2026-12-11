@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jmcomic-gui"
-version = "0.5.1"
+version = "0.6.0"
 description = "JMComic 桌面客户端：用图形界面预览与下载本子"
 readme = "README.md"
 requires-python = ">=3.10"
