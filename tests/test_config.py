@@ -14,7 +14,39 @@ class ConfigTest(unittest.TestCase):
         option = cfg.option_dict("album")
         self.assertEqual(option["client"]["impl"], "api")
         self.assertEqual(option["dir_rule"]["base_dir"], cfg.download_dir)
+        self.assertEqual(option["dir_rule"]["rule"], "Bd / Atitle / Pname")
         self.assertNotIn("plugins", option)
+
+    def test_old_default_dir_rule_is_migrated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"dir_rule": "Bd / Pname"}), encoding="utf-8")
+            cfg = AppConfig.load(path)
+        self.assertEqual(cfg.dir_rule, "Bd / Atitle / Pname")
+
+        # 用户自己改过的规则不能动
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps({"dir_rule": "Bd / [Aid] Pname"}), encoding="utf-8")
+            cfg = AppConfig.load(path)
+        self.assertEqual(cfg.dir_rule, "Bd / [Aid] Pname")
+
+    def test_album_dir_advice_uses_comic_name(self):
+        from jmcomic import JmModuleConfig
+
+        from jmcomic_gui.config import install_album_dir_advice
+
+        class FakeAlbum:
+            name = "秘密教學 / 秘密の授業"
+
+        install_album_dir_advice("")
+        advice = JmModuleConfig.AFIELD_ADVICE["title"]
+        # 默认转简体，且只取斜杠前的漫画名
+        self.assertEqual(advice(FakeAlbum()), "秘密教学")
+
+        install_album_dir_advice("zh-tw")
+        advice = JmModuleConfig.AFIELD_ADVICE["title"]
+        self.assertEqual(advice(FakeAlbum()), "秘密教學")
 
     def test_album_plugins_use_album_hook(self):
         cfg = AppConfig()

@@ -13,6 +13,7 @@ from jmcomic_gui.organize import (
     first_number,
     guess_album_id,
     safe_name,
+    set_item_target,
     undo_log,
 )
 
@@ -87,7 +88,7 @@ class PlanTest(unittest.TestCase):
 
         plan = build_plan(str(self.root), album=self.album)
 
-        album_dir = self.root / "JM1114751 秘密教学"
+        album_dir = self.root / "秘密教学"
         chapter_targets = {Path(i.dst).name for i in plan.todo if i.kind == "chapter"}
         self.assertEqual(
             chapter_targets,
@@ -125,7 +126,7 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(kinds.count("skip"), 2)
 
     def test_existing_album_dir_is_normalized_in_place(self):
-        album_dir = self.root / "JM1114751 秘密教学"
+        album_dir = self.root / "秘密教学"
         make_chapter(album_dir, "秘密教学 11")
         (self.root / "[JM1114751]秘密教学.pdf").write_bytes(b"pdf")
 
@@ -144,6 +145,57 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(kinds.count("chapter"), 1)
         self.assertEqual(kinds.count("skip"), 1)
         self.assertTrue(plan.notes)
+
+    def test_chapter_named_like_album_is_nested(self):
+        # 第 1 话目录本身就叫「秘密教学」，和本子目录同名
+        make_chapter(self.root, "秘密教学", 3)
+        make_chapter(self.root, "秘密教学 10", 2)
+
+        plan = build_plan(str(self.root), album=self.album)
+        targets = {Path(i.src).name: Path(i.dst) for i in plan.todo if i.kind == "chapter"}
+        self.assertEqual(targets["秘密教学"], self.root / "秘密教学" / "秘密教学 1")
+        self.assertEqual(targets["秘密教学 10"], self.root / "秘密教学" / "秘密教学 10")
+
+        done, log = apply_plan(plan)
+        self.assertEqual(done, 2)
+        album_dir = self.root / "秘密教学"
+        self.assertTrue((album_dir / "秘密教学 1" / "00001.jpg").exists())
+        self.assertTrue((album_dir / "秘密教学 10" / "00001.jpg").exists())
+
+        restored, errors = undo_log(log)
+        self.assertEqual(errors, [])
+        self.assertEqual(restored, 2)
+        self.assertTrue((self.root / "秘密教学" / "00001.jpg").exists())
+        self.assertTrue((self.root / "秘密教学 10" / "00001.jpg").exists())
+
+    def test_manual_rename_target(self):
+        make_chapter(self.root, "秘密教学 11")
+        make_chapter(self.root, "秘密教学 12")
+        plan = build_plan(str(self.root), album=self.album)
+        first = [i for i in plan.items if i.kind == "chapter"][0]
+
+        ok, message = set_item_target(plan, first, "秘密教学 特别篇")
+        self.assertTrue(ok, message)
+        self.assertEqual(Path(first.dst).name, "秘密教学 特别篇")
+        self.assertEqual(first.reason, "手动指定")
+
+        # 非法字符会被清洗
+        ok, _ = set_item_target(plan, first, 'a/b:c*d?')
+        self.assertTrue(ok)
+        self.assertEqual(Path(first.dst).name, "a b c d")
+
+        # 与另一项重名要拒绝
+        other = [i for i in plan.items if i.kind == "chapter" and i is not first][0]
+        ok, message = set_item_target(plan, first, Path(other.dst).name)
+        self.assertFalse(ok)
+        self.assertIn("重名", message)
+
+    def test_no_album_title_keeps_root(self):
+        make_chapter(self.root, "10")
+        plan = build_plan(str(self.root), album_id="1114751")
+        self.assertEqual(Path(plan.album_dir), self.root)
+        chapter = [i for i in plan.todo if i.kind == "chapter"][0]
+        self.assertEqual(Path(chapter.dst).parent, self.root)
 
 
 if __name__ == "__main__":

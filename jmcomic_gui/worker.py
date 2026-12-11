@@ -21,7 +21,7 @@ from jmcomic import (
     PartialDownloadFailedException,
 )
 
-from .config import AppConfig
+from .config import AppConfig, install_album_dir_advice
 from .utils import list_empty_dirs, shorten
 
 # 上游下载器是否具备「先建目录、后补详情」这一行为所需的接口。
@@ -227,6 +227,8 @@ class DownloadWorker(QThread):
         self.log.emit(level, message)
 
     def _build_option(self, kind: str) -> JmOption:
+        # 生成 option 前先装好「本子目录只用漫画标题」的规则
+        install_album_dir_advice(self.cfg.normalize_zh)
         return JmOption.construct(self.cfg.option_dict(kind))
 
     def _resolve_kind(self, jm_id: str) -> tuple[str, str]:

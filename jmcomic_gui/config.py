@@ -29,7 +29,8 @@ def default_download_dir() -> str:
 @dataclass
 class AppConfig:
     download_dir: str = field(default_factory=default_download_dir)
-    dir_rule: str = "Bd / Pname"
+    # 默认按「本子标题/章节标题」两层存放，下载内容自动集中到漫画名文件夹
+    dir_rule: str = "Bd / Atitle / Pname"
     normalize_zh: str = ""
 
     image_threads: int = 20
@@ -77,6 +78,10 @@ class AppConfig:
                     setattr(cfg, key, value)
                 except Exception:
                     pass
+        # 旧默认值是「Bd / Pname」，会让所有章节散落在下载根目录；
+        # 用户没改过时自动升级成「本子标题/章节标题」两层。
+        if cfg.dir_rule.strip() == "Bd / Pname":
+            cfg.dir_rule = "Bd / Atitle / Pname"
         return cfg
 
     def save(self, path: Path = CONFIG_PATH) -> None:
@@ -215,3 +220,28 @@ class AppConfig:
         if plugins:
             dic["plugins"] = plugins
         return dic
+
+
+def install_album_dir_advice(normalize_zh: str = "") -> None:
+    """让本子目录名 = 干净的漫画标题（去掉「A / B」双语后半段）。
+
+    jmcomic 的 `Atitle` 直接取 album.name，长连载常是「秘密教學 / 秘密の授業」，
+    斜杠会被替换成下划线，结果目录叫「秘密教學 _ 秘密の授業」。
+    这里通过 AFIELD_ADVICE 覆写 title 字段的取值：只保留第一段，并按设置做繁简转换。
+    """
+    from jmcomic import JmModuleConfig
+
+    from .organize import safe_name
+
+    def album_title(album) -> str:
+        title = str(getattr(album, "name", "") or "")
+        head = title.split("/")[0].strip() or title.strip()
+        try:  # 默认统一简体，和章节详情标题的写法保持一致
+            import zhconv
+
+            head = zhconv.convert(head, normalize_zh or "zh-cn")
+        except Exception:  # noqa: BLE001
+            pass
+        return safe_name(head)
+
+    JmModuleConfig.AFIELD_ADVICE["title"] = album_title

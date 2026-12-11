@@ -30,6 +30,7 @@ from ..organize import (
     fetch_album_info,
     guess_album_id,
     latest_log,
+    set_item_target,
     undo_log,
 )
 
@@ -59,6 +60,7 @@ class OrganizeDialog(QDialog):
         self.plan = None
         self._worker = None
         self._pending_dir = ""
+        self._filling = False
 
         self.setWindowTitle("整理下载目录")
         self.resize(1080, 640)
@@ -87,9 +89,16 @@ class OrganizeDialog(QDialog):
         id_row.addWidget(self.net_check)
         layout.addLayout(id_row)
 
+        title_row = QHBoxLayout()
+        title_row.addWidget(QLabel("本子标题"))
+        self.title_edit = QLineEdit()
+        self.title_edit.setPlaceholderText("联网失败时可手填，例如：秘密教学（决定文件夹名）")
+        title_row.addWidget(self.title_edit, 1)
+        layout.addLayout(title_row)
+
         hint = QLabel(
-            "模板：JM<本子ID> <本子标题>/<本子标题> <序号>（例：秘密教学 1）；"
-            "PDF、ZIP 一起收进本子目录。只重命名和移动，不删除内容；空目录只报告。"
+            "模板：<本子标题>/<本子标题> <序号>（例：秘密教学/秘密教学 1）。"
+            "「整理后」列可双击直接改名；PDF、ZIP 一起收进本子目录。只重命名和移动，不删除内容。"
         )
         hint.setProperty("role", "muted")
         hint.setWordWrap(True)
@@ -99,13 +108,18 @@ class OrganizeDialog(QDialog):
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["处理", "现在的位置", "整理后", "说明"])
         self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.DoubleClicked
+            | QAbstractItemView.EditTrigger.EditKeyPressed
+            | QAbstractItemView.EditTrigger.SelectedClicked
+        )
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.itemChanged.connect(self._on_item_changed)
         layout.addWidget(self.table, 1)
 
         self.summary = QLabel("先选择目录，点击「扫描预览」。")
@@ -165,22 +179,42 @@ class OrganizeDialog(QDialog):
             if album_id:
                 self.id_edit.setText(album_id)
 
+        manual_title = self.title_edit.text().strip()
         if album_id and self.net_check.isChecked():
             self._pending_dir = root
             self._worker = AlbumFetchWorker(self.cfg, album_id, self)
-            self._worker.ok.connect(lambda album: self._build(root, album_id, album))
-            self._worker.failed.connect(lambda msg: self._on_fetch_failed(root, album_id, msg))
+            self._worker.ok.connect(
+                lambda album: self._build(root, album_id, manual_title, album)
+            )
+            self._worker.failed.connect(
+                lambda msg: self._on_fetch_failed(root, album_id, manual_title, msg)
+            )
             self._worker.start()
             return
 
-        self._build(root, album_id, None)
+        self._build(root, album_id, manual_title, None)
 
-    def _on_fetch_failed(self, root: str, album_id: str, message: str) -> None:
-        self._build(root, album_id, None)
-        self.summary.setText(f"联网获取本子失败（{message}），已改为仅按目录名整理。")
+    def _offline_album(self, album_id: str, title: str):
+        if album_id and title:
+            return AlbumInfo(album_id, title)
+        return None
 
-    def _build(self, root: str, album_id: str, album) -> None:
+    def _on_fetch_failed(
+        self, root: str, album_id: str, title: str, message: str
+    ) -> None:
+        self._build(root, album_id, title, self._offline_album(album_id, title))
+        self.summary.setText(
+            f"联网获取本子失败（{message}），"
+            + ("已使用手填标题。" if title else "只能按目录名整理。")
+        )
+
+    def _build(self, root: str, album_id: str, title: str, album) -> None:
         self.scan_btn.setEnabled(True)
+        if album is None:
+            album = self._offline_album(album_id, title)
+        if album is not None and not self.title_edit.text().strip():
+            self.title_edit.setText(str(album.title).split("/")[0].strip())
+
         try:
             plan = build_plan(root, album_id or None, album)
         except Exception as exc:  # noqa: BLE001
@@ -189,14 +223,16 @@ class OrganizeDialog(QDialog):
             return
 
         self.plan = plan
+        self._filling = True
         self.table.setRowCount(len(plan.items))
         for row, item in enumerate(plan.items):
             self._fill_row(row, item)
+        self._filling = False
         self.table.resizeRowsToContents()
 
         todo = len(plan.todo)
         skipped = len(plan.skipped)
-        text = f"待处理 {todo} 项，跳过 {skipped} 项"
+        text = f"待处理 {todo} 项，跳过 {skipped} 项（「整理后」列可双击改名）"
         if plan.notes:
             text += "；" + "；".join(plan.notes)
         self.summary.setText(text)
@@ -217,11 +253,52 @@ class OrganizeDialog(QDialog):
         for column, text in enumerate(values):
             cell = QTableWidgetItem(text)
             cell.setToolTip(item.src if column == 1 else text)
+            if column == 2:
+                if item.kind in ("chapter", "file"):
+                    cell.setFlags(
+                        Qt.ItemFlag.ItemIsEnabled
+                        | Qt.ItemFlag.ItemIsSelectable
+                        | Qt.ItemFlag.ItemIsEditable
+                    )
+                    cell.setToolTip("双击可直接改名字，改完点「执行整理」按你的名字整理")
+                else:
+                    cell.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
             if item.kind == "skip":
                 cell.setForeground(Qt.GlobalColor.gray)
             elif item.kind == "keep":
                 cell.setForeground(Qt.GlobalColor.darkGray)
             self.table.setItem(row, column, cell)
+
+    def _on_item_changed(self, cell) -> None:
+        if getattr(self, "_filling", False) or self.plan is None:
+            return
+        row, column = cell.row(), cell.column()
+        if column != 2 or row < 0 or row >= len(self.plan.items):
+            return
+        item = self.plan.items[row]
+        if item.kind not in ("chapter", "file"):
+            return
+
+        old_name = Path(item.dst).name if item.dst else ""
+        new_name = cell.text().strip()
+        if new_name == old_name:
+            return
+
+        ok, message = set_item_target(self.plan, item, new_name)
+        if not ok:
+            QMessageBox.warning(self, "名字不可用", message)
+            self._filling = True
+            cell.setText(old_name)
+            self._filling = False
+            return
+
+        self._filling = True
+        cell.setText(Path(item.dst).name)
+        self._filling = False
+        cell.setToolTip(str(item.dst))
+        reason_cell = self.table.item(row, 3)
+        if reason_cell is not None:
+            reason_cell.setText(item.reason)
 
     def apply(self) -> None:
         if self.plan is None or not self.plan.todo:

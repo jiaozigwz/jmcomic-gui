@@ -195,7 +195,9 @@ def _image_files(path: Path) -> int:
         return 0
 
 
-def _chapter_number(name: str, index_by_name: Dict[str, int]) -> tuple[Optional[int], str]:
+def _chapter_number(
+    name: str, index_by_name: Dict[str, int], album_title: str = ""
+) -> tuple[Optional[int], str]:
     """返回 (序号, 依据说明)。"""
     number = first_number(name)
     if number is not None:
@@ -203,6 +205,8 @@ def _chapter_number(name: str, index_by_name: Dict[str, int]) -> tuple[Optional[
     key = norm_key(name)
     if key in index_by_name:
         return index_by_name[key], "相册列表名"
+    if album_title and key == norm_key(album_title):
+        return 1, "与漫画同名（第 1 话）"
     return None, "无法识别序号"
 
 
@@ -230,7 +234,8 @@ def build_plan(
     title = album.title if album is not None else ""
     # 本子名里常带「A / B」双语标题，目录名只取第一段
     album_title = safe_name(title.split("/")[0]) if title else ""
-    album_dir_name = f"JM{inferred} {album_title}" if inferred and album_title else ""
+    # 下载与整理统一：本子目录就用漫画名，例如「秘密教学」
+    album_dir_name = album_title
     album_dir = root_path / album_dir_name if album_dir_name else root_path
 
     index_by_name: Dict[str, int] = {}
@@ -249,15 +254,25 @@ def build_plan(
     elif not title:
         plan.notes.append("本子标题为空，无法生成目标目录名。")
 
-    # 如果目标本子目录已经存在，就整理它的子目录；否则把根目录下的章节目录整理进新本子目录
-    source_parent = root_path
+    # 已存在的本子目录：必须真的有章节目录（子文件夹），否则它自己就是一个章节
+    existing_album: Optional[Path] = None
     if album_dir_name:
         candidate = root_path / album_dir_name
-        if candidate.is_dir():
-            source_parent = candidate
-    target_parent = album_dir if album_dir_name else root_path
+        if candidate.is_dir() and any(p.is_dir() for p in candidate.iterdir()):
+            existing_album = candidate
 
-    chapter_dirs = sorted(p for p in source_parent.iterdir() if p.is_dir())
+    target_parent = existing_album or album_dir
+    chapter_dirs: List[Path] = []
+    for entry in entries:
+        if not entry.is_dir():
+            continue
+        if existing_album is not None and entry == existing_album:
+            continue
+        chapter_dirs.append(entry)
+    if existing_album is not None:
+        chapter_dirs += sorted(p for p in existing_album.iterdir() if p.is_dir())
+    chapter_dirs.sort(key=lambda p: p.name)
+
     file_items: List[Path] = []
     if album_dir_name:
         file_items = [
@@ -275,7 +290,7 @@ def build_plan(
             )
             continue
 
-        number, basis = _chapter_number(path.name, index_by_name)
+        number, basis = _chapter_number(path.name, index_by_name, album_title)
         if number is None:
             plan.items.append(
                 PlanItem("skip", str(path), "", "无法识别章节序号，请手动处理", files=images)
@@ -336,12 +351,37 @@ def build_plan(
     return plan
 
 
+def set_item_target(plan: Plan, item: PlanItem, new_name: str) -> tuple[bool, str]:
+    """按用户手改的名字更新目标路径；返回 (是否成功, 错误说明)。"""
+    name = safe_name(new_name)
+    if not name:
+        return False, "名称不能为空"
+    parent = Path(item.dst).parent
+    target = parent / name
+    for other in plan.items:
+        if other is item or not other.dst:
+            continue
+        if Path(other.dst) == target:
+            return False, f"与「{Path(other.src).name}」重名"
+    item.dst = str(target)
+    item.reason = "手动指定"
+    return True, ""
+
+
 # ---------------------------------------------------------------- 执行/撤销
 
 
 def _log_path() -> Path:
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     return LOG_DIR / f"rename-{time.strftime('%Y%m%d-%H%M%S')}.json"
+
+
+def _within(child: Path, parent: Path) -> bool:
+    try:
+        child.relative_to(parent)
+        return True
+    except ValueError:
+        return False
 
 
 def apply_plan(plan: Plan) -> tuple[int, Path]:
@@ -358,7 +398,17 @@ def apply_plan(plan: Plan) -> tuple[int, Path]:
         dst = Path(item.dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.move(str(src), str(dst))
+            if dst != src and _within(dst, src):
+                # 章节目录本身就顶替了本子目录的位置（例如第 1 话叫「秘密教学」），
+                # 先挪到临时名，再建本子目录，最后放回目标位置。
+                tmp = src.with_name(src.name + ".jmgui-tmp")
+                if tmp.exists():
+                    shutil.rmtree(tmp, ignore_errors=True)
+                shutil.move(str(src), str(tmp))
+                src.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(tmp), str(dst))
+            else:
+                shutil.move(str(src), str(dst))
         except OSError:
             continue
         records.append({"src": str(src), "dst": str(dst)})
@@ -400,12 +450,24 @@ def undo_log(log_path: str | Path) -> tuple[int, List[str]]:
         if not dst.exists():
             errors.append(f"找不到：{dst}")
             continue
-        if src.exists():
+        nested = dst != src and _within(dst, src)
+        if src.exists() and not nested:
             errors.append(f"原位置已被占用：{src}")
             continue
         try:
             src.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(dst), str(src))
+            if nested:
+                tmp = src.with_name(src.name + ".jmgui-tmp")
+                shutil.move(str(dst), str(tmp))
+                try:
+                    src.rmdir()
+                except OSError:
+                    shutil.move(str(tmp), str(dst))
+                    errors.append(f"本子目录里还有其它内容，未还原：{src}")
+                    continue
+                shutil.move(str(tmp), str(src))
+            else:
+                shutil.move(str(dst), str(src))
             restored += 1
         except OSError as exc:
             errors.append(f"{dst} → {src}：{exc}")
