@@ -15,6 +15,7 @@
 - **参数设置**：下载目录、目录规则、图片格式、线程数、代理、域名、账号、繁简转换
 - **导出**：下载完成后自动生成 PDF / ZIP / 长图（可删除原图）
 - **配置兼容**：可导入/导出 jmcomic 的 `option.yml`
+- **跟随上游更新**：自动检查 jmcomic 新版本、一键升级、接口兼容自检
 - **实时日志**：彩色分级日志、自动滚动、保存到文件
 - **本地持久化**：配置保存在 `%APPDATA%\jmcomic-gui\config.json`，日志写入同目录 `logs\`
 
@@ -73,12 +74,61 @@ jmcomic-gui
 - 「设置 → 导入 option.yml」：读取 jmcomic 配置并回填到界面（点击「保存设置」生效）
 - 「设置 → 导出 option.yml」：把当前界面配置写成标准 `option.yml`，可交给 CLI 使用
 
+## 跟随上游更新（重要）
+
+这个客户端只是 jmcomic 的界面外壳：**下载能力全在 jmcomic 里，它一更新，客户端也要跟上**。为此做了三层保障：
+
+### 1. 自动提醒
+
+启动 2.5 秒后静默查询 PyPI（每天最多一次，可在「设置 → 关于与更新」关闭）。有新版本时：
+
+- 状态栏右下角显示 `可升级 x.y.z`
+- 「设置 → 关于与更新」出现红色提示与「升级 jmcomic」按钮
+
+### 2. 一键升级（客户端内）
+
+「设置 → 关于与更新 → 检查更新 → 升级 jmcomic」会调用当前虚拟环境的
+`pip install --upgrade jmcomic`，pip 输出实时打到右侧日志面板，完成后自动跑一次接口自检。
+升级后**重启客户端**才生效（Python 已加载旧模块）。
+
+### 3. 接口兼容自检（防止悄悄坏掉）
+
+客户端用到的上游接口（`JmOption.construct/deconstruct`、`JmDownloader` 的六个回调、
+`DownloadControl`、详情/搜索客户端方法、`img2pdf`/`zip`/`long_img` 插件名）
+在每次启动时都会检查一遍（`jmcomic_gui/compat.py`）：
+
+- 全部可用 → 日志写「兼容自检通过」
+- 有不匹配 → 日志与设置页明确列出**哪个接口变了**，而不是下载到一半莫名报错
+- 也可手动触发：「帮助 → 兼容自检」
+
+### 4. 命令行/批处理跟进
+
+双击 `update.bat`（或 `.\.venv\Scripts\python.exe scripts\update_check.py`），一次完成：
+
+```
+查询 PyPI 最新版 → 有新版则 pip 升级 → 兼容自检 → 跑单元测试 → 汇总结论
+```
+
+常用参数：`--check`（只看版本）、`--no-install`（只自检）、`--yes`（不询问）、`--no-test`。
+
+### 上游大版本怎么办
+
+`requirements.txt` 约束为 `jmcomic>=2.7.14,<3`：小版本可以放心自动升级，
+**3.x 这类大版本升级需要人工适配**（接口可能改名或改语义）。流程：
+
+1. 运行 `update.bat --check` 确认新版
+2. 手动 `pip install -U "jmcomic>=3"` 后运行 `.\.venv\Scripts\python.exe scripts\update_check.py --no-install`
+3. 自检会指出缺失的接口，按提示改 `worker.py` / `config.py`
+4. 同步更新 `compat.py` 里的 `TESTED_JMCOMIC` 与测试，提交 `feat: 适配 jmcomic X.Y`
+
 ## 项目结构
 
 ```
 jmcomic_gui/
-├── app.py              # 应用入口、日志、主题
+├── app.py              # 应用入口、日志、主题、启动自检
 ├── config.py           # AppConfig：JSON 持久化 + option 字典生成
+├── compat.py           # 上游 jmcomic 接口兼容自检
+├── updater.py          # PyPI 版本查询 + pip 一键升级线程
 ├── constants.py        # 常量、下拉选项
 ├── utils.py            # 车号解析、打开目录等
 ├── worker.py           # 下载/预览/搜索后台线程 + 进度回调 + 日志桥接
@@ -87,10 +137,11 @@ jmcomic_gui/
     ├── download_page.py# 下载页（输入、队列、进度、日志）
     ├── preview_card.py # 详情预览卡片
     ├── search_page.py  # 搜索页
-    ├── settings_page.py# 设置页
+    ├── settings_page.py# 设置页（含「关于与更新」）
     ├── log_view.py     # 日志面板
     └── theme.py        # 深色主题 QSS 与图标
-tests/                  # 车号解析、配置转换单元测试
+scripts/update_check.py # 上游更新跟进：查新版 → 升级 → 自检 → 测试
+tests/                  # 车号解析、配置转换、版本比较、兼容自检
 ```
 
 ## 开发与测试
@@ -98,6 +149,9 @@ tests/                  # 车号解析、配置转换单元测试
 ```powershell
 # 单元测试
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+
+# 上游更新跟进（查新版、升级、兼容自检、跑测试）
+.\update.bat
 
 # 无头冒烟测试（不联网）
 $env:QT_QPA_PLATFORM="offscreen"

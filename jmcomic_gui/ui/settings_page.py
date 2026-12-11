@@ -26,8 +26,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..compat import check_compat, installed_version, version_summary
 from ..config import AppConfig
 from ..constants import CLIENT_IMPLS, IMAGE_SUFFIXES, ZH_NORMALIZATIONS
+from ..updater import UpgradeWorker, UpdateCheckWorker, is_newer
 from .theme import set_accent, set_flat
 
 PLUGIN_KEYS = {"img2pdf": "pdf", "zip": "zip", "long_img": "long_img"}
@@ -35,10 +37,15 @@ PLUGIN_KEYS = {"img2pdf": "pdf", "zip": "zip", "long_img": "long_img"}
 
 class SettingsPage(QWidget):
     saved = Signal(object)
+    log_message = Signal(int, str)  # level, message
+    update_available = Signal(str, str)  # latest, installed
 
     def __init__(self, cfg: AppConfig, parent=None):
         super().__init__(parent)
         self.cfg = cfg
+        self._checker = None
+        self._upgrader = None
+        self._latest = ""
         self._build_ui()
         self._load_from_config()
 
@@ -188,6 +195,54 @@ class SettingsPage(QWidget):
         export_hint.setProperty("role", "muted")
         export_hint.setWordWrap(True)
         layout.addWidget(export_hint)
+
+        # -- 关于与更新 -------------------------------------------------
+        self.version_label = QLabel(version_summary())
+        self.version_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+
+        self.auto_update_check = QCheckBox("启动时自动检查 jmcomic 新版本（每天一次）")
+
+        self.check_btn = QPushButton("检查更新")
+        set_flat(self.check_btn)
+        self.check_btn.clicked.connect(lambda: self.check_updates(manual=True))
+
+        self.upgrade_btn = QPushButton("升级 jmcomic")
+        set_accent(self.upgrade_btn)
+        self.upgrade_btn.setEnabled(False)
+        self.upgrade_btn.clicked.connect(self._upgrade)
+
+        self.update_status = QLabel("尚未检查更新")
+        self.update_status.setProperty("role", "muted")
+        self.update_status.setWordWrap(True)
+
+        self.compat_label = QLabel("")
+        self.compat_label.setWordWrap(True)
+        self.compat_label.setProperty("error", True)
+        self.compat_label.hide()
+
+        update_group = QGroupBox("关于与更新")
+        update_layout = QVBoxLayout(update_group)
+        update_layout.setSpacing(8)
+        update_layout.addWidget(self.version_label)
+        update_layout.addWidget(self.auto_update_check)
+        button_row = QHBoxLayout()
+        button_row.setSpacing(8)
+        button_row.addWidget(self.check_btn)
+        button_row.addWidget(self.upgrade_btn)
+        button_row.addStretch(1)
+        update_layout.addLayout(button_row)
+        update_layout.addWidget(self.update_status)
+        update_layout.addWidget(self.compat_label)
+        layout.addWidget(update_group)
+
+        update_hint = QLabel(
+            "本客户端封装的是 jmcomic 的下载能力：上游发布新版本时，先点「检查更新」，"
+            "有新版再点「升级 jmcomic」，重启后生效。升级后可运行 update.bat 做兼容自检与测试。"
+        )
+        update_hint.setProperty("role", "muted")
+        update_hint.setWordWrap(True)
+        layout.addWidget(update_hint)
+
         layout.addStretch(1)
 
         # -- 底部按钮 ---------------------------------------------------
@@ -302,6 +357,7 @@ class SettingsPage(QWidget):
         self._select_data(self.suffix_combo, cfg.image_suffix)
         self.cache_check.setChecked(bool(cfg.cache))
         self.open_dir_check.setChecked(bool(cfg.open_dir_after_done))
+        self.auto_update_check.setChecked(bool(cfg.auto_check_update))
         self.pdf_check.setChecked(bool(cfg.export_pdf))
         self.pdf_edit.setText(cfg.pdf_dir)
         self.zip_check.setChecked(bool(cfg.export_zip))
@@ -334,6 +390,7 @@ class SettingsPage(QWidget):
             "image_suffix": self.suffix_combo.currentData(),
             "cache": self.cache_check.isChecked(),
             "open_dir_after_done": self.open_dir_check.isChecked(),
+            "auto_check_update": self.auto_update_check.isChecked(),
             "export_pdf": self.pdf_check.isChecked(),
             "pdf_dir": self.pdf_edit.text().strip(),
             "export_zip": self.zip_check.isChecked(),
@@ -473,6 +530,127 @@ class SettingsPage(QWidget):
             self.delete_check.setChecked(
                 any(bool(kwargs.get("delete_original_file")) for kwargs in found.values())
             )
+
+    # ------------------------------------------------------------ 更新相关
+
+    def set_compat_issues(self, issues) -> None:
+        """启动时由主窗口注入兼容自检结果。"""
+        if not issues:
+            self.compat_label.hide()
+            return
+        text = "、".join(f"{issue.area}（{issue.detail}）" for issue in issues)
+        self.compat_label.setText(
+            "兼容自检发现问题："
+            + text
+            + "\n当前 jmcomic 与本客户端适配的接口不一致，下载可能失败；"
+            "建议先「检查更新」升级到最新版，仍不行请反馈该提示。"
+        )
+        self.compat_label.show()
+
+    def check_updates(self, manual: bool = False) -> None:
+        if self._checker is not None and self._checker.isRunning():
+            return
+        if self._upgrader is not None and self._upgrader.isRunning():
+            self.update_status.setText("正在升级，请稍候…")
+            return
+
+        self.check_btn.setEnabled(False)
+        self.update_status.setText("正在检查 PyPI 上的最新版本…")
+        worker = UpdateCheckWorker(parent=self)
+        worker.checked.connect(lambda latest, cur: self._on_check_ok(latest, cur, manual))
+        worker.failed.connect(lambda msg: self._on_check_failed(msg, manual))
+        worker.finished.connect(self._on_checker_finished)
+        worker.finished.connect(worker.deleteLater)
+        self._checker = worker
+        worker.start()
+
+    def _on_check_ok(self, latest: str, current: str, manual: bool) -> None:
+        self._latest = latest
+        installed = current or installed_version()
+        if is_newer(latest, installed):
+            self.update_status.setText(
+                f"发现新版本：jmcomic {latest}（当前 {installed}）。点「升级 jmcomic」更新。"
+            )
+            self.upgrade_btn.setEnabled(True)
+            self.log_message.emit(30, f"jmcomic 有新版本 {latest}（当前 {installed}）")
+            self.update_available.emit(latest, installed)
+        else:
+            self.update_status.setText(f"已是最新版本：jmcomic {installed}")
+            self.upgrade_btn.setEnabled(False)
+            if manual:
+                self.log_message.emit(20, f"jmcomic 已是最新版本 {installed}")
+
+    def _on_check_failed(self, message: str, manual: bool) -> None:
+        self.update_status.setText(f"检查更新失败：{message}")
+        if manual:
+            self.log_message.emit(30, f"检查更新失败：{message}")
+
+    def _on_checker_finished(self) -> None:
+        self._checker = None
+        self.check_btn.setEnabled(True)
+
+    def _upgrade(self) -> None:
+        if self._upgrader is not None and self._upgrader.isRunning():
+            return
+
+        target = f"jmcomic {self._latest}" if self._latest else "jmcomic 最新版"
+        reply = QMessageBox.question(
+            self,
+            "升级 jmcomic",
+            f"将把 {target} 安装到当前虚拟环境。\n\n"
+            "升级期间请勿关闭客户端；完成后需要重启客户端才会生效。\n\n"
+            "要继续吗？",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        self.upgrade_btn.setEnabled(False)
+        self.check_btn.setEnabled(False)
+        self.update_status.setText("正在升级 jmcomic，请稍候…")
+
+        worker = UpgradeWorker(parent=self)
+        worker.log.connect(self.log_message.emit)
+        worker.done.connect(self._on_upgrade_done)
+        worker.finished.connect(self._on_upgrader_finished)
+        worker.finished.connect(worker.deleteLater)
+        self._upgrader = worker
+        worker.start()
+
+    def _on_upgrade_done(self, message: str, success: bool) -> None:
+        self.update_status.setText(message)
+        self.log_message.emit(20 if success else 40, message)
+        if success:
+            self.version_label.setText(version_summary())
+            issues = check_compat()
+            self.set_compat_issues(issues)
+            QMessageBox.information(
+                self,
+                "升级完成",
+                f"{message}\n\n兼容自检：{'通过' if not issues else '发现问题，见设置页提示'}",
+            )
+
+    def _on_upgrader_finished(self) -> None:
+        self._upgrader = None
+        self.check_btn.setEnabled(True)
+        if self._latest and is_newer(self._latest, installed_version()):
+            self.upgrade_btn.setEnabled(True)
+
+    def shutdown(self) -> None:
+        """关闭客户端前收尾，避免 QThread 仍在运行时被销毁。"""
+        for worker in (self._checker, self._upgrader):
+            if worker is None or not worker.isRunning():
+                continue
+            if isinstance(worker, UpgradeWorker):
+                worker.stop()
+            else:
+                worker.requestInterruption()
+            if not worker.wait(15000):
+                worker.terminate()
+                worker.wait(1000)
+        self._checker = None
+        self._upgrader = None
 
     def _export_option(self) -> None:
         path, _ = QFileDialog.getSaveFileName(

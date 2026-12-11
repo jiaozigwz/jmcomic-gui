@@ -57,6 +57,9 @@ class AppConfig:
 
     open_dir_after_done: bool = False
 
+    auto_check_update: bool = True
+    last_update_check: str = ""
+
     # ---------- 持久化 ----------
 
     @classmethod

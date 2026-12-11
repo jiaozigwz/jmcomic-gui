@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QLabel, QMainWindow, QMessageBox, QTabWidget
 
-from jmcomic import __version__ as jmcomic_version
-
+from ..compat import TESTED_JMCOMIC, check_compat, installed_version, version_summary
 from ..config import CONFIG_PATH, AppConfig
 from ..constants import APP_DESC, APP_NAME, APP_VERSION, DISCLAIMER
 from ..utils import open_path
@@ -20,6 +21,9 @@ class MainWindow(QMainWindow):
     def __init__(self, cfg: AppConfig):
         super().__init__()
         self.cfg = cfg
+        self._compat_issues = []
+        self._update_hint = None
+
         self.setWindowTitle(f"{APP_NAME}  v{APP_VERSION}")
         self.setWindowIcon(make_icon())
         self.resize(1440, 860)
@@ -39,6 +43,8 @@ class MainWindow(QMainWindow):
         self.search_page.add_requested.connect(self._on_search_add)
         self.search_page.preview_requested.connect(self._on_search_preview)
         self.settings_page.saved.connect(self._on_settings_saved)
+        self.settings_page.log_message.connect(self.download_page.log_view.append)
+        self.settings_page.update_available.connect(self._on_update_available)
         self.download_page.running_changed.connect(self._on_running_changed)
 
         self._build_menu()
@@ -47,6 +53,8 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.status_label)
         self.statusBar().showMessage("就绪", 3000)
         self._update_status_label()
+
+    # ------------------------------------------------------------------ 菜单
 
     def _build_menu(self) -> None:
         file_menu = self.menuBar().addMenu("文件")
@@ -65,6 +73,16 @@ class MainWindow(QMainWindow):
         file_menu.addAction(quit_action)
 
         help_menu = self.menuBar().addMenu("帮助")
+
+        check_update = QAction("检查 jmcomic 更新", self)
+        check_update.triggered.connect(self.check_updates)
+        help_menu.addAction(check_update)
+
+        self_check = QAction("兼容自检", self)
+        self_check.triggered.connect(self.run_compat_check)
+        help_menu.addAction(self_check)
+
+        help_menu.addSeparator()
         about_action = QAction("关于", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
@@ -76,14 +94,82 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "打开失败", str(exc))
 
     def _show_about(self) -> None:
+        version = installed_version()
+        tested = "" if version == TESTED_JMCOMIC else f"（验证于 {TESTED_JMCOMIC}）"
         QMessageBox.about(
             self,
             f"关于 {APP_NAME}",
             f"<b>{APP_NAME}</b> v{APP_VERSION}<br>{APP_DESC}<br><br>"
-            f"底层库：<b>jmcomic {jmcomic_version}</b><br>"
+            f"底层库：<b>jmcomic {version}</b>{tested}<br>"
             f"界面：PySide6 / Qt<br><br>"
             f"<span style='color:#9aa3b8;'>{DISCLAIMER.replace(chr(10), '<br>')}</span>",
         )
+
+    # -------------------------------------------------------------- 更新相关
+
+    def maybe_check_updates(self) -> None:
+        """启动后静默检查一次（每天最多一次）。"""
+        if not self.cfg.auto_check_update:
+            return
+        today = date.today().isoformat()
+        if self.cfg.last_update_check == today:
+            return
+        self.cfg.last_update_check = today
+        try:
+            self.cfg.save()
+        except OSError:
+            pass
+        self.settings_page.check_updates(manual=False)
+
+    def check_updates(self) -> None:
+        self.tabs.setCurrentWidget(self.settings_page)
+        self.settings_page.check_updates(manual=True)
+
+    def run_compat_check(self) -> None:
+        issues = check_compat()
+        self._compat_issues = issues
+        self.settings_page.set_compat_issues(issues)
+        if not issues:
+            self.download_page.log_view.append(20, "兼容自检通过，" + version_summary())
+            QMessageBox.information(
+                self,
+                "兼容自检",
+                f"通过。{version_summary()}\n\n客户端依赖的 option / 下载器回调 / 插件 / 客户端接口均可用。",
+            )
+            return
+
+        self.download_page.log_view.append(40, "兼容自检发现问题：")
+        for issue in issues:
+            self.download_page.log_view.append(40, f"  · {issue.area}：{issue.detail}")
+        QMessageBox.warning(
+            self,
+            "兼容自检",
+            "发现不兼容项：\n\n"
+            + "\n".join(f"· {issue.area}：{issue.detail}" for issue in issues)
+            + "\n\n建议先升级 jmcomic；若已是最新版，请反馈此提示。",
+        )
+
+    def report_compat(self, issues) -> None:
+        """启动时由应用入口调用，把自检结果写进日志面板。"""
+        self._compat_issues = list(issues or [])
+        self.settings_page.set_compat_issues(self._compat_issues)
+        if not self._compat_issues:
+            self.download_page.log_view.append(20, "兼容自检通过，" + version_summary())
+            return
+
+        self.download_page.log_view.append(40, "兼容自检发现问题（当前 jmcomic 与本客户端不匹配）：")
+        for issue in self._compat_issues:
+            self.download_page.log_view.append(40, f"  · {issue.area}：{issue.detail}")
+        self.statusBar().showMessage("jmcomic 接口不匹配，请在「设置 → 关于与更新」升级", 15000)
+
+    def _on_update_available(self, latest: str, current: str) -> None:
+        self._update_hint = (latest, current)
+        self.statusBar().showMessage(
+            f"jmcomic {latest} 可升级（当前 {current}），见「设置 → 关于与更新」", 20000
+        )
+        self._update_status_label()
+
+    # ------------------------------------------------------------ 页面信号
 
     def _on_search_add(self, entries) -> None:
         self.tabs.setCurrentWidget(self.download_page)
@@ -105,11 +191,19 @@ class MainWindow(QMainWindow):
 
     def _update_status_label(self, running: bool = False) -> None:
         state = "下载中" if running else "空闲"
-        self.status_label.setText(f"{state} · jmcomic {jmcomic_version} · v{APP_VERSION}")
+        suffix = ""
+        if self._update_hint:
+            suffix = f" · 可升级 {self._update_hint[0]}"
+        self.status_label.setText(
+            f"{state} · jmcomic {installed_version()} · v{APP_VERSION}{suffix}"
+        )
+
+    # ------------------------------------------------------------------ 关闭
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if not self.download_page.shutdown():
             event.ignore()
             return
         self.search_page.shutdown()
+        self.settings_page.shutdown()
         event.accept()
