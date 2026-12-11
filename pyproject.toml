@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jmcomic-gui"
+version = "0.1.0"
+description = "JMComic 桌面客户端：用图形界面预览与下载本子"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "jmcomic>=2.7.14",
+    "PySide6>=6.6",
+    "PyYAML>=6.0",
+    "Pillow>=10.0",
+    "img2pdf>=0.5",
+]
+
+[project.scripts]
+jmcomic-gui = "jmcomic_gui.app:main"
+
+[tool.setuptools.packages.find]
+include = ["jmcomic_gui*"]

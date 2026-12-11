@@ -1,0 +1,202 @@
+"""应用配置：持久化到 JSON，并转换为 jmcomic 的 option 字典。"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any, Dict, List
+
+from .utils import split_domains
+
+APP_DIR = Path(os.getenv("APPDATA") or str(Path.home() / ".config")) / "jmcomic-gui"
+CONFIG_PATH = APP_DIR / "config.json"
+LOG_DIR = APP_DIR / "logs"
+
+APP_DIR.mkdir(parents=True, exist_ok=True)
+LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def default_download_dir() -> str:
+    downloads = Path.home() / "Downloads"
+    if not downloads.exists():
+        downloads = Path.home()
+    return str(downloads / "JMComic")
+
+
+@dataclass
+class AppConfig:
+    download_dir: str = field(default_factory=default_download_dir)
+    dir_rule: str = "Bd / Pname"
+    normalize_zh: str = ""
+
+    image_threads: int = 20
+    photo_threads: int = 8
+    image_suffix: str = ""
+    cache: bool = True
+
+    client_impl: str = "api"
+    retry_times: int = 5
+    proxy: str = ""
+    domains: str = ""
+
+    username: str = ""
+    password: str = ""
+    cookies: str = ""
+    user_id: str = ""
+
+    export_pdf: bool = False
+    pdf_dir: str = ""
+    export_zip: bool = False
+    zip_dir: str = ""
+    export_long_img: bool = False
+    long_img_dir: str = ""
+    delete_after_export: bool = False
+
+    open_dir_after_done: bool = False
+
+    # ---------- 持久化 ----------
+
+    @classmethod
+    def load(cls, path: Path = CONFIG_PATH) -> "AppConfig":
+        cfg = cls()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cfg
+
+        valid = {f.name: f.type for f in fields(cls)}
+        for key, value in raw.items():
+            if key in valid:
+                try:
+                    setattr(cfg, key, value)
+                except Exception:
+                    pass
+        return cfg
+
+    def save(self, path: Path = CONFIG_PATH) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(asdict(self), ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # ---------- option 构造 ----------
+
+    def _abs_dir(self, value: str) -> str:
+        value = (value or "").strip()
+        if not value:
+            value = self.download_dir
+        return os.path.abspath(os.path.expanduser(value))
+
+    def _auth_dict(self) -> Dict[str, Any]:
+        auth: Dict[str, Any] = {
+            "username": None,
+            "password": None,
+            "cookies": None,
+            "user_id": None,
+        }
+        if self.username.strip():
+            auth["username"] = self.username.strip()
+            auth["password"] = self.password
+        if self.cookies.strip():
+            try:
+                cookies = json.loads(self.cookies)
+                if isinstance(cookies, dict):
+                    auth["cookies"] = cookies
+            except ValueError:
+                pass
+        if self.user_id.strip():
+            auth["user_id"] = self.user_id.strip()
+        return auth
+
+    def client_dict(self) -> Dict[str, Any]:
+        """与下载内容无关的网络/客户端配置，用于预览、搜索。"""
+        proxy = self.proxy.strip()
+        proxies: Dict[str, str] = {}
+        if proxy:
+            proxies = {"http": proxy, "https": proxy}
+
+        return {
+            "log": True,
+            "auth": self._auth_dict(),
+            "dir_rule": {
+                "rule": self.dir_rule.strip() or "Bd / Pname",
+                "base_dir": self._abs_dir(self.download_dir),
+                "normalize_zh": self.normalize_zh or None,
+            },
+            "download": {
+                "cache": bool(self.cache),
+                "image": {
+                    "decode": True,
+                    "suffix": self.image_suffix or None,
+                },
+                "threading": {
+                    "image": max(1, int(self.image_threads)),
+                    "photo": max(1, int(self.photo_threads)),
+                },
+            },
+            "client": {
+                "impl": self.client_impl or "api",
+                "retry_times": max(0, int(self.retry_times)),
+                "domain": split_domains(self.domains),
+                "postman": {
+                    "type": "curl_cffi",
+                    "meta_data": {
+                        "headers": None,
+                        "proxies": proxies,
+                    },
+                },
+            },
+        }
+
+    def _export_plugins(self, kind: str) -> Dict[str, Any]:
+        plugins: List[Dict[str, Any]] = []
+        export_count = sum(
+            bool(x) for x in (self.export_pdf, self.export_zip, self.export_long_img)
+        )
+        # 同时启用多种导出时不删除原图，避免后一个插件拿不到图片。
+        delete = bool(self.delete_after_export and export_count == 1)
+
+        if self.export_pdf:
+            plugins.append(
+                {
+                    "plugin": "img2pdf",
+                    "kwargs": {
+                        "pdf_dir": self._abs_dir(self.pdf_dir),
+                        "delete_original_file": delete,
+                    },
+                }
+            )
+        if self.export_zip:
+            plugins.append(
+                {
+                    "plugin": "zip",
+                    "kwargs": {
+                        "zip_dir": self._abs_dir(self.zip_dir),
+                        "delete_original_file": delete,
+                    },
+                }
+            )
+        if self.export_long_img:
+            plugins.append(
+                {
+                    "plugin": "long_img",
+                    "kwargs": {
+                        "img_dir": self._abs_dir(self.long_img_dir),
+                        "delete_original_file": delete,
+                    },
+                }
+            )
+
+        if not plugins:
+            return {}
+        # 本子任务在本子下载完后导出，章节任务在章节下载完后导出。
+        hook = "after_album" if kind == "album" else "after_photo"
+        return {hook: plugins}
+
+    def option_dict(self, kind: str = "album") -> Dict[str, Any]:
+        dic = self.client_dict()
+        plugins = self._export_plugins(kind)
+        if plugins:
+            dic["plugins"] = plugins
+        return dic

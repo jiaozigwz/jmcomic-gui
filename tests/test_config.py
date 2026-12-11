@@ -1,0 +1,75 @@
+"""单元测试：配置到 option 字典的转换。"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from jmcomic_gui.config import AppConfig
+
+
+class ConfigTest(unittest.TestCase):
+    def test_default_option(self):
+        cfg = AppConfig()
+        option = cfg.option_dict("album")
+        self.assertEqual(option["client"]["impl"], "api")
+        self.assertEqual(option["dir_rule"]["base_dir"], cfg.download_dir)
+        self.assertNotIn("plugins", option)
+
+    def test_album_plugins_use_album_hook(self):
+        cfg = AppConfig()
+        cfg.export_pdf = True
+        cfg.pdf_dir = str(Path(tempfile.gettempdir()) / "pdf-test")
+        option = cfg.option_dict("album")
+        self.assertIn("after_album", option["plugins"])
+        self.assertEqual(option["plugins"]["after_album"][0]["plugin"], "img2pdf")
+
+    def test_photo_plugins_use_photo_hook(self):
+        cfg = AppConfig()
+        cfg.export_zip = True
+        option = cfg.option_dict("photo")
+        self.assertIn("after_photo", option["plugins"])
+        self.assertEqual(option["plugins"]["after_photo"][0]["plugin"], "zip")
+
+    def test_delete_only_when_single_export(self):
+        cfg = AppConfig()
+        cfg.export_pdf = True
+        cfg.export_zip = True
+        cfg.delete_after_export = True
+        kwargs = cfg.option_dict("album")["plugins"]["after_album"][0]["kwargs"]
+        self.assertFalse(kwargs["delete_original_file"])
+
+        cfg.export_zip = False
+        kwargs = cfg.option_dict("album")["plugins"]["after_album"][0]["kwargs"]
+        self.assertTrue(kwargs["delete_original_file"])
+
+    def test_auth_and_proxy(self):
+        cfg = AppConfig()
+        cfg.username = "user"
+        cfg.password = "pass"
+        cfg.proxy = "http://127.0.0.1:7890"
+        cfg.domains = "a.com, b.com"
+        cfg.cookies = json.dumps({"AVS": "x"})
+        option = cfg.option_dict()
+        self.assertEqual(option["auth"]["username"], "user")
+        self.assertEqual(option["auth"]["cookies"], {"AVS": "x"})
+        self.assertEqual(option["client"]["domain"], ["a.com", "b.com"])
+        self.assertEqual(
+            option["client"]["postman"]["meta_data"]["proxies"]["http"],
+            "http://127.0.0.1:7890",
+        )
+
+    def test_save_and_load(self):
+        cfg = AppConfig()
+        cfg.image_threads = 7
+        cfg.client_impl = "html"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            cfg.save(path)
+            loaded = AppConfig.load(path)
+        self.assertEqual(loaded.image_threads, 7)
+        self.assertEqual(loaded.client_impl, "html")
+
+
+if __name__ == "__main__":
+    unittest.main()
