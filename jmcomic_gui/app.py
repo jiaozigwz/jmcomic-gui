@@ -80,6 +80,14 @@ def _self_test() -> int:
         window.settings_page.shutdown()
         window.close()
         lines.append("[OK] 界面构建成功（下载 / 搜索 / 设置三页）")
+
+        from .ui.organize_dialog import OrganizeDialog
+
+        dialog = OrganizeDialog(AppConfig())
+        dialog.show()
+        app.processEvents()
+        dialog.close()
+        lines.append("[OK] 整理下载目录对话框构建成功")
     except Exception as exc:  # noqa: BLE001 - 自检要把原因写清楚
         exit_code = exit_code or 3
         lines.append(f"[FAIL] 界面构建：{exc.__class__.__name__}: {exc}")

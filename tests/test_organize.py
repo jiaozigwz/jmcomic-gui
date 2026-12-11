@@ -1,0 +1,141 @@
+"""单元测试：下载目录整理（扫描 / 执行 / 撤销）。"""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from jmcomic_gui.organize import (
+    AlbumInfo,
+    apply_plan,
+    build_plan,
+    clean_chapter_title,
+    first_number,
+    guess_album_id,
+    safe_name,
+    undo_log,
+)
+
+
+def make_chapter(root: Path, name: str, count: int = 2) -> Path:
+    path = root / name
+    path.mkdir(parents=True)
+    for i in range(1, count + 1):
+        (path / f"{i:05d}.jpg").write_bytes(b"x")
+    return path
+
+
+class TextTest(unittest.TestCase):
+    def test_safe_name(self):
+        self.assertEqual(safe_name('a/b:c*d?"e"<f>|g'), "a b c d e f g")
+        self.assertEqual(safe_name("  空白   "), "空白")
+        self.assertEqual(safe_name("a" * 200), "a" * 80)
+        self.assertEqual(safe_name(""), "未命名")
+
+    def test_first_number(self):
+        self.assertEqual(first_number("秘密教学 11"), 11)
+        self.assertEqual(first_number("第100話 - 爭風吃醋"), 100)
+        self.assertEqual(first_number("106 - 老婆，我們來玩69"), 106)
+        self.assertIsNone(first_number("休刊公告"))
+        self.assertEqual(first_number("0005"), 5)
+
+    def test_guess_album_id(self):
+        self.assertEqual(guess_album_id("[JM1114751]秘密教學.pdf"), "1114751")
+        self.assertEqual(guess_album_id("JM350234 标题"), "350234")
+        self.assertIsNone(guess_album_id("秘密教学 11"))
+
+    def test_clean_chapter_title(self):
+        self.assertEqual(clean_chapter_title("秘密教学 11", 11), "秘密教学 11")
+        # 「第N話」与序号重复，去掉
+        self.assertEqual(
+            clean_chapter_title("秘密教學_第100話_-_爭風吃醋", 100), "秘密教學 爭風吃醋"
+        )
+        # 纯数字目录补成「第N话」
+        self.assertEqual(clean_chapter_title("10", 10), "第10话")
+        self.assertEqual(clean_chapter_title("007", 7), "第7话")
+        # 标题里带括号/数字正常保留
+        self.assertEqual(
+            clean_chapter_title("106 - 老婆，我們來玩69", 106), "106 老婆，我們來玩69"
+        )
+
+
+class PlanTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.album = AlbumInfo(
+            "1114751",
+            "秘密教学",
+            [(1, "秘密教学"), (11, "秘密教学 11"), (100, "第100話 - 爭風吃醋")],
+        )
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_plan_renames_chapters_and_moves_archives(self):
+        make_chapter(self.root, "秘密教学 11", 2)
+        make_chapter(self.root, "秘密教學_第100話_-_爭風吃醋", 1)
+        (self.root / "[JM1114751]秘密教學 _ 秘密の授業.pdf").write_bytes(b"pdf")
+
+        plan = build_plan(str(self.root), album=self.album)
+
+        album_dir = self.root / "JM1114751 秘密教学"
+        chapter_targets = {Path(i.dst).name for i in plan.todo if i.kind == "chapter"}
+        self.assertEqual(
+            chapter_targets,
+            {"0011 秘密教学 11", "0100 秘密教學 爭風吃醋"},
+        )
+        file_targets = [Path(i.dst) for i in plan.todo if i.kind == "file"]
+        self.assertEqual(len(file_targets), 1)
+        self.assertEqual(file_targets[0].parent, album_dir)
+
+        done, log = apply_plan(plan)
+        self.assertEqual(done, 3)
+        self.assertTrue((album_dir / "0011 秘密教学 11" / "00001.jpg").exists())
+        self.assertTrue((album_dir / "[JM1114751]秘密教學 _ 秘密の授業.pdf").exists())
+
+        restored, errors = undo_log(log)
+        self.assertEqual(errors, [])
+        self.assertEqual(restored, 3)
+        self.assertTrue((self.root / "秘密教学 11" / "00001.jpg").exists())
+        self.assertFalse(album_dir.exists())
+
+    def test_empty_dir_is_only_reported(self):
+        make_chapter(self.root, "秘密教学 11")
+        (self.root / "107").mkdir()
+        plan = build_plan(str(self.root), album=self.album)
+        self.assertEqual([i.kind for i in plan.items].count("skip"), 1)
+        self.assertEqual([i.kind for i in plan.items].count("chapter"), 1)
+
+    def test_duplicate_number_keeps_one(self):
+        make_chapter(self.root, "秘密教学 11")
+        make_chapter(self.root, "秘密教学11 复本")
+        plan = build_plan(str(self.root), album=self.album)
+        kinds = [i.kind for i in plan.items]
+        # 序号有歧义时两个都不动，交给人工确认
+        self.assertEqual(kinds.count("chapter"), 0)
+        self.assertEqual(kinds.count("skip"), 2)
+
+    def test_existing_album_dir_is_normalized_in_place(self):
+        album_dir = self.root / "JM1114751 秘密教学"
+        make_chapter(album_dir, "秘密教学 11")
+        (self.root / "[JM1114751]秘密教学.pdf").write_bytes(b"pdf")
+
+        plan = build_plan(str(self.root), album=self.album)
+        chapter = [i for i in plan.items if i.kind == "chapter"]
+        self.assertEqual(len(chapter), 1)
+        self.assertEqual(Path(chapter[0].dst), album_dir / "0011 秘密教学 11")
+        file_item = [i for i in plan.items if i.kind == "file"]
+        self.assertEqual(len(file_item), 1)
+
+    def test_without_album_uses_numbers_only(self):
+        make_chapter(self.root, "10")
+        make_chapter(self.root, "休刊公告", 1)
+        plan = build_plan(str(self.root), album_id="1114751")
+        kinds = [i.kind for i in plan.items]
+        self.assertEqual(kinds.count("chapter"), 1)
+        self.assertEqual(kinds.count("skip"), 1)
+        self.assertTrue(plan.notes)
+
+
+if __name__ == "__main__":
+    unittest.main()

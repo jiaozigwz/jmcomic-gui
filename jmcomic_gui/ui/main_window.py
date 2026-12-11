@@ -13,6 +13,7 @@ from ..config import CONFIG_PATH, AppConfig
 from ..constants import APP_DESC, APP_NAME, APP_VERSION, DISCLAIMER
 from ..utils import list_empty_dirs, open_path, remove_empty_dirs
 from .download_page import DownloadPage
+from .organize_dialog import OrganizeDialog
 from .search_page import SearchPage
 from .settings_page import SettingsPage
 from .theme import make_icon
@@ -72,6 +73,10 @@ class MainWindow(QMainWindow):
         clean_empty = QAction("清理空文件夹…", self)
         clean_empty.triggered.connect(self.clean_empty_dirs)
         file_menu.addAction(clean_empty)
+
+        organize = QAction("整理下载目录…", self)
+        organize.triggered.connect(self.organize_downloads)
+        file_menu.addAction(organize)
 
         file_menu.addSeparator()
         quit_action = QAction("退出", self)
@@ -135,6 +140,15 @@ class MainWindow(QMainWindow):
         self.download_page.log_view.append(20, f"清理空文件夹：删除 {len(removed)} 个")
         self.statusBar().showMessage(f"已删除 {len(removed)} 个空文件夹", 8000)
         QMessageBox.information(self, "清理空文件夹", f"已删除 {len(removed)} 个空文件夹。")
+
+    def organize_downloads(self) -> None:
+        """打开「整理下载目录」对话框（模板甲）。"""
+        if self.download_page.is_running():
+            QMessageBox.information(self, "整理下载目录", "下载进行中，完成后才能整理。")
+            return
+        dialog = OrganizeDialog(self.cfg, self)
+        dialog.exec()
+        self.download_page.log_view.append(20, "整理下载目录：已关闭对话框")
 
     def _show_about(self) -> None:
         version = installed_version()
