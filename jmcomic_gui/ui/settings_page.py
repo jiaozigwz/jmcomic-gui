@@ -117,7 +117,7 @@ class SettingsPage(QWidget):
         self.retry_spin = QSpinBox()
         self.retry_spin.setRange(0, 30)
         self.proxy_edit = QLineEdit()
-        self.proxy_edit.setPlaceholderText("例如 http://127.0.0.1:7890，留空不使用代理")
+        self.proxy_edit.setPlaceholderText("例如 http://127.0.0.1:7890；留空自动使用系统代理")
         self.domains_edit = QLineEdit()
         self.domains_edit.setPlaceholderText("可选，多个域名用逗号分隔；留空使用默认域名池")
 

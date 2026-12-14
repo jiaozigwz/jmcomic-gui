@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List
 
-from .utils import split_domains
+from .utils import split_domains, system_proxies
 
 APP_DIR = Path(os.getenv("APPDATA") or str(Path.home() / ".config")) / "jmcomic-gui"
 CONFIG_PATH = APP_DIR / "config.json"
@@ -123,6 +123,9 @@ class AppConfig:
         proxies: Dict[str, str] = {}
         if proxy:
             proxies = {"http": proxy, "https": proxy}
+        else:
+            # 手动留空时自动跟随系统代理（Windows「设置 → 网络和 Internet → 代理」）
+            proxies = system_proxies()
 
         return {
             "log": True,

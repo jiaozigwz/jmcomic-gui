@@ -125,6 +125,29 @@ class ConfigTest(unittest.TestCase):
             "http://127.0.0.1:7890",
         )
 
+    def test_explicit_proxy_overrides_system(self):
+        cfg = AppConfig()
+        cfg.proxy = "http://127.0.0.1:7890"
+        option = cfg.option_dict()
+        self.assertEqual(
+            option["client"]["postman"]["meta_data"]["proxies"]["http"],
+            "http://127.0.0.1:7890",
+        )
+
+    def test_empty_proxy_follows_system_proxy(self):
+        import jmcomic_gui.config as config_mod
+
+        original = config_mod.system_proxies
+        config_mod.system_proxies = lambda: {
+            "http": "http://127.0.0.1:7897",
+            "https": "http://127.0.0.1:7897",
+        }
+        try:
+            proxies = AppConfig().option_dict()["client"]["postman"]["meta_data"]["proxies"]
+        finally:
+            config_mod.system_proxies = original
+        self.assertEqual(proxies["https"], "http://127.0.0.1:7897")
+
     def test_save_and_load(self):
         cfg = AppConfig()
         cfg.image_threads = 7

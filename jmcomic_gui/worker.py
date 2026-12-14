@@ -96,20 +96,22 @@ class GuiDownloader(JmDownloader):
 
     @staticmethod
     def _fix_photo_name(photo) -> None:
-        """章节详情没给标题（返回的是漫画名）时，补成「漫画名 + 序号」。
+        """统一章节目录名：`<漫画名> <序号>`，序号 = 章节在本子里的排列序号（左侧列表的顺序）。
 
-        实测部分章节的 photo.name 直接等于漫画名（例如「秘密教學」），
-        按 Pname 保存会让几十话都写进同一个文件夹并互相覆盖。
-        注意本子目录现在带 `-禁漫ID` 后缀，比较和命名都要用去掉后缀的漫画名。
+        不使用详情标题里的数字：长连载里标题数字常与真实顺序不一致
+        （例如《复仇母女丼》列表第 137 位的标题写着「134」）。
+        序号用 photo.index，保证从上到下正好是 1、2、3… 连续。
         """
         album = getattr(photo, "from_album", None)
         if album is None:
             return
-        current = str(getattr(photo, "name", "") or "").strip()
+        index = getattr(photo, "index", None)
+        if index is None:
+            return
 
         from jmcomic import JmModuleConfig
 
-        from .organize import first_number, norm_key, safe_name
+        from .organize import safe_name
 
         advice = JmModuleConfig.AFIELD_ADVICE.get("title")
         if advice is not None:
@@ -119,23 +121,7 @@ class GuiDownloader(JmDownloader):
 
         # 去掉「-1114751」这类编号后缀，得到章节名前缀
         base_name = re.sub(r"-\d{3,9}$", "", album_name) or album_name
-        targets = {norm_key(album_name), norm_key(base_name)}
-        if current and norm_key(current) not in targets:
-            return  # 标题本身有辨识度，保持原样
-
-        number = None
-        try:
-            for item in album:
-                if str(getattr(item, "id", "")) == str(getattr(photo, "id", "")):
-                    number = first_number(getattr(item, "name", ""))
-                    break
-        except Exception:  # noqa: BLE001
-            pass
-        if number is None:
-            number = getattr(photo, "index", None)
-        if number is None:
-            return
-        photo.name = f"{base_name} {int(number)}"
+        photo.name = f"{base_name} {int(index)}"
 
     def _drop_empty_photo_dir(self, photo) -> None:
         """章节下载结束后，删除该章节残留的空目录（只删空的）。"""

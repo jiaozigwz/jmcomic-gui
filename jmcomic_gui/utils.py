@@ -59,6 +59,25 @@ def split_domains(text: str) -> List[str]:
     return [d for d in re.split(r"[,\s;]+", text or "") if d]
 
 
+def system_proxies() -> dict:
+    """读取系统代理（Windows 注册表 / 环境变量），返回 {"http": ..., "https": ...}。"""
+    import urllib.request
+
+    result = {}
+    try:
+        raw = urllib.request.getproxies()
+    except Exception:  # noqa: BLE001
+        return result
+    for key in ("http", "https"):
+        value = str(raw.get(key) or "").strip()
+        if not value:
+            continue
+        if "://" not in value:
+            value = "http://" + value
+        result[key] = value
+    return result
+
+
 def shorten(text: str, limit: int = 80) -> str:
     text = " ".join(str(text or "").split())
     return text if len(text) <= limit else text[: limit - 1] + "…"

@@ -122,25 +122,66 @@ class PhotoNameFixTest(unittest.TestCase):
             )
 
     class FakePhoto:
-        index = 113
-
-        def __init__(self, pid, name):
+        def __init__(self, pid, name, index=113):
             self.id = pid
             self.name = name
+            self.index = index
             self.from_album = PhotoNameFixTest.FakeAlbum()
 
     def setUp(self):
         install_album_dir_advice("")
 
     def test_degenerate_name_gets_number(self):
-        photo = self.FakePhoto("317333", "秘密教學")
+        photo = self.FakePhoto("317333", "秘密教學", 113)
         GuiDownloader._fix_photo_name(photo)
         self.assertEqual(photo.name, "秘密教学 113")
 
     def test_normal_name_is_kept(self):
-        photo = self.FakePhoto("331441", "秘密教學 121")
+        photo = self.FakePhoto("331441", "秘密教學 121", 121)
         GuiDownloader._fix_photo_name(photo)
-        self.assertEqual(photo.name, "秘密教學 121")
+        # 统一改成「漫画名 序号」，不再保留详情里的装饰性标题
+        self.assertEqual(photo.name, "秘密教学 121")
+
+    def test_listing_number_does_not_override_index(self):
+        # 《复仇母女丼》：列表标题数字 134，但它在列表里排第 137 位
+        class Album:
+            id = "1216038"
+            name = "復仇母女丼"
+
+            def __iter__(self):
+                return iter([type("P", (), {"id": "1252494", "name": "134"})()])
+
+        class Photo:
+            id = "1252494"
+            index = 137
+            name = "複仇母女丼第131話 可蕎的贖罪之路"
+            from_album = Album()
+
+        photo = Photo()
+        GuiDownloader._fix_photo_name(photo)
+        self.assertEqual(photo.name, "复仇母女丼 137")
+
+    def test_non_numeric_listing_uses_index(self):
+        class Album:
+            id = "1216038"
+            name = "復仇母女丼"
+
+            def __iter__(self):
+                return iter(
+                    [
+                        type("P", (), {"id": "1199330", "name": "第109话 - 下班后的电影约会"})(),
+                    ]
+                )
+
+        class Photo:
+            id = "1199330"
+            index = 110
+            name = "第109话 - 下班后的电影约会"
+            from_album = Album()
+
+        photo = Photo()
+        GuiDownloader._fix_photo_name(photo)
+        self.assertEqual(photo.name, "复仇母女丼 110")
 
     def test_no_album_is_noop(self):
         photo = self.FakePhoto("x", "秘密教學")
