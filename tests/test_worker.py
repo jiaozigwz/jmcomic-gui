@@ -131,25 +131,31 @@ class PhotoNameFixTest(unittest.TestCase):
     def setUp(self):
         install_album_dir_advice("")
 
-    def test_degenerate_name_gets_number(self):
+    def test_degenerate_name_gets_position(self):
         photo = self.FakePhoto("317333", "秘密教學", 113)
         GuiDownloader._fix_photo_name(photo)
-        self.assertEqual(photo.name, "秘密教学 113")
+        self.assertEqual(photo.name, "秘密教学 1")
 
     def test_normal_name_is_kept(self):
         photo = self.FakePhoto("331441", "秘密教學 121", 121)
         GuiDownloader._fix_photo_name(photo)
-        # 统一改成「漫画名 序号」，不再保留详情里的装饰性标题
-        self.assertEqual(photo.name, "秘密教学 121")
+        # 统一改成「漫画名 列表位置」，不再保留详情里的装饰性标题
+        self.assertEqual(photo.name, "秘密教学 2")
 
-    def test_listing_number_does_not_override_index(self):
-        # 《复仇母女丼》：列表标题数字 134，但它在列表里排第 137 位
+    def test_listing_number_does_not_override_position(self):
+        # 《复仇母女丼》：标题数字 134、photo.index 137，但它在列表里排第 3 位
         class Album:
             id = "1216038"
             name = "復仇母女丼"
 
             def __iter__(self):
-                return iter([type("P", (), {"id": "1252494", "name": "134"})()])
+                return iter(
+                    [
+                        type("P", (), {"id": "a", "name": "117"})(),
+                        type("P", (), {"id": "b", "name": "休刊公告"})(),
+                        type("P", (), {"id": "1252494", "name": "134"})(),
+                    ]
+                )
 
         class Photo:
             id = "1252494"
@@ -159,9 +165,9 @@ class PhotoNameFixTest(unittest.TestCase):
 
         photo = Photo()
         GuiDownloader._fix_photo_name(photo)
-        self.assertEqual(photo.name, "复仇母女丼 137")
+        self.assertEqual(photo.name, "复仇母女丼 3")
 
-    def test_non_numeric_listing_uses_index(self):
+    def test_non_numeric_listing_uses_position(self):
         class Album:
             id = "1216038"
             name = "復仇母女丼"
@@ -181,7 +187,7 @@ class PhotoNameFixTest(unittest.TestCase):
 
         photo = Photo()
         GuiDownloader._fix_photo_name(photo)
-        self.assertEqual(photo.name, "复仇母女丼 110")
+        self.assertEqual(photo.name, "复仇母女丼 1")
 
     def test_no_album_is_noop(self):
         photo = self.FakePhoto("x", "秘密教學")
@@ -213,12 +219,12 @@ class AlbumMissingTest(unittest.TestCase):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
-            for name in ("秘密教学 1-3", "秘密教学 4-6", "秘密教学 7-9"):
+            for name in ("秘密教学 1", "秘密教学 4-6", "秘密教学 7-9"):
                 (Path(tmp) / name).mkdir()
             album = self.Album(
                 tmp,
                 [
-                    self.Photo("a", 1, "秘密教学"),
+                    self.Photo("a", 1, "秘密教学 1"),
                     self.Photo("b", 2, "4-6"),
                     self.Photo("c", 3, "7-9"),
                     self.Photo("d", 4, "秘密教学 10"),

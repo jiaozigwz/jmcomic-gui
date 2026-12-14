@@ -394,15 +394,39 @@ def folder_numbers(folder: str | Path) -> set:
     return numbers
 
 
-def missing_chapters(folder: str | Path, chapters: Sequence[dict]) -> List[dict]:
-    """对比本地目录与章节列表，返回缺失的章节（按标题里的序号比对）。"""
+def missing_chapters_with_mode(folder: str | Path, chapters: Sequence[dict]):
+    """对比本地目录与章节列表，返回 (缺失章节, 编号方式)。
+
+    本地目录可能是两种编号习惯：
+    - "position"：按章节在列表里的位置（1、2、3…，网站第N話）；
+    - "title"：按标题里的数字（旧版《秘密教学》目录的命名）。
+    用命中最多的方式判定，避免把另一种命名误报成大量缺失。
+    """
     local = folder_numbers(folder)
-    missing = []
+    keys = []
     for chapter in chapters:
-        number = first_number(chapter.get("title", "")) or int(chapter.get("index") or 0)
-        if number and number not in local:
+        index = int(chapter.get("index") or 0)
+        number = first_number(chapter.get("title", "")) or 0
+        keys.append((index, number))
+
+    pos_hits = sum(1 for index, _ in keys if index and index in local)
+    title_hits = sum(1 for _, number in keys if number and number in local)
+    mode = "position" if pos_hits >= title_hits and pos_hits > 0 else "title"
+
+    missing = []
+    for chapter, (index, number) in zip(chapters, keys):
+        if mode == "position":
+            ok = bool(index) and index in local
+        else:
+            ok = bool(number or index) and (number or index) in local
+        if not ok:
             missing.append(chapter)
-    return missing
+    return missing, mode
+
+
+def missing_chapters(folder: str | Path, chapters: Sequence[dict]) -> List[dict]:
+    """对比本地目录与章节列表，返回缺失的章节。"""
+    return missing_chapters_with_mode(folder, chapters)[0]
 
 
 # ---------------------------------------------------------------- 执行/撤销

@@ -218,6 +218,24 @@ class PlanTest(unittest.TestCase):
         # 目录不存在时全部算缺失
         self.assertEqual(len(missing_chapters(self.root / "nope", chapters)), 5)
 
+    def test_missing_position_mode(self):
+        from jmcomic_gui.organize import missing_chapters_with_mode
+
+        album_dir = self.root / "复仇母女丼-1216038"
+        for i in (1, 2, 4, 5):
+            make_chapter(album_dir, f"复仇母女丼 {i}")
+        # 标题数字与位置错开（标题 5 在第 2 位…）
+        chapters = [
+            {"id": "a", "index": 1, "title": "4"},
+            {"id": "b", "index": 2, "title": "5"},
+            {"id": "c", "index": 3, "title": "6"},
+            {"id": "d", "index": 4, "title": "7"},
+            {"id": "e", "index": 5, "title": "8"},
+        ]
+        missing, mode = missing_chapters_with_mode(album_dir, chapters)
+        self.assertEqual(mode, "position")
+        self.assertEqual([c["id"] for c in missing], ["c"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,7 +23,7 @@ from jmcomic import (
 )
 
 from .config import AppConfig, install_album_dir_advice
-from .organize import first_number, missing_chapters
+from .organize import first_number, missing_chapters_with_mode
 from .utils import list_empty_dirs, shorten
 
 # 上游下载器是否具备「先建目录、后补详情」这一行为所需的接口。
@@ -96,17 +96,27 @@ class GuiDownloader(JmDownloader):
 
     @staticmethod
     def _fix_photo_name(photo) -> None:
-        """统一章节目录名：`<漫画名> <序号>`，序号 = 章节在本子里的排列序号（左侧列表的顺序）。
+        """统一章节目录名：`<漫画名> <序号>`，序号 = 章节在网站章节列表里的位置（1、2、3…）。
 
-        不使用详情标题里的数字：长连载里标题数字常与真实顺序不一致
-        （例如《复仇母女丼》列表第 137 位的标题写着「134」）。
-        序号用 photo.index，保证从上到下正好是 1、2、3… 连续。
+        jmcomic 的 photo.index 偶发跳号（例如《复仇母女丼》从 118 直接跳到 120，
+        没有 119，导致它和网站「第119話 休刊公告」对不上）。
+        这里改用相册里的枚举位置：按列表从上到下数，第一话是 1，不会跳号也不会错位。
         """
         album = getattr(photo, "from_album", None)
         if album is None:
             return
-        index = getattr(photo, "index", None)
-        if index is None:
+
+        position = None
+        try:
+            for i, item in enumerate(album, start=1):
+                if str(getattr(item, "id", "")) == str(getattr(photo, "id", "")):
+                    position = i
+                    break
+        except Exception:  # noqa: BLE001
+            position = None
+        if position is None:
+            position = getattr(photo, "index", None)
+        if position is None:
             return
 
         from jmcomic import JmModuleConfig
@@ -121,7 +131,7 @@ class GuiDownloader(JmDownloader):
 
         # 去掉「-1114751」这类编号后缀，得到章节名前缀
         base_name = re.sub(r"-\d{3,9}$", "", album_name) or album_name
-        photo.name = f"{base_name} {int(index)}"
+        photo.name = f"{base_name} {int(position)}"
 
     def _drop_empty_photo_dir(self, photo) -> None:
         """章节下载结束后，删除该章节残留的空目录（只删空的）。"""
@@ -369,20 +379,24 @@ class DownloadWorker(QThread):
             return []
         chapters = []
         try:
-            for photo in album:
+            for position, photo in enumerate(album, start=1):
                 chapters.append(
                     {
                         "id": str(getattr(photo, "id", "")),
-                        "index": int(getattr(photo, "index", 0) or 0),
+                        "index": position,
                         "title": str(getattr(photo, "name", "") or ""),
                     }
                 )
         except Exception:  # noqa: BLE001
             return []
 
+        missing, mode = missing_chapters_with_mode(root, chapters)
         numbers = []
-        for chapter in missing_chapters(root, chapters):
-            number = first_number(chapter["title"]) or chapter["index"]
+        for chapter in missing:
+            if mode == "position":
+                number = chapter["index"]
+            else:
+                number = first_number(chapter["title"]) or chapter["index"]
             if number:
                 numbers.append(int(number))
         return sorted(set(numbers))
@@ -427,12 +441,13 @@ class PreviewWorker(QThread):
     def _chapters(album) -> List[dict]:
         chapters = []
         try:
-            for photo in album:
+            # 用列表位置当序号（1、2、3…），与网站「第N話」一致；photo.index 会跳号
+            for position, photo in enumerate(album, start=1):
                 chapters.append(
                     {
                         "id": str(photo.id),
                         "title": photo.name,
-                        "index": getattr(photo, "index", len(chapters) + 1),
+                        "index": position,
                     }
                 )
                 if len(chapters) >= 500:
@@ -474,18 +489,26 @@ class PreviewWorker(QThread):
             "series_id": str(album.series_id),
         }
         if photo is not None:
+            position = getattr(photo, "index", 1)
+            try:
+                for i, item in enumerate(album, start=1):
+                    if str(getattr(item, "id", "")) == str(photo.id):
+                        position = i
+                        break
+            except Exception:  # noqa: BLE001
+                pass
             data.update(
                 {
                     "id": str(photo.id),
                     "photo_title": photo.name,
-                    "photo_index": getattr(photo, "index", 1),
+                    "photo_index": position,
                     "photo_count": len(photo.from_album) if photo.from_album else 1,
                     "page_count": len(photo),
                     "chapters": [
                         {
                             "id": str(photo.id),
                             "title": photo.name,
-                            "index": getattr(photo, "index", 1),
+                            "index": position,
                         }
                     ],
                 }
