@@ -60,21 +60,66 @@ def split_domains(text: str) -> List[str]:
 
 
 def system_proxies() -> dict:
-    """读取系统代理（Windows 注册表 / 环境变量），返回 {"http": ..., "https": ...}。"""
+    """读取系统代理，返回 {"http": ..., "https": ...}。
+
+    Windows 优先直接读注册表 IE 代理设置（Clash 等开启「系统代理」写的就是这里）；
+    Python 3.13 的 urllib.request.getproxies() 在部分环境下只返回 bypass 列表，不可靠。
+    非 Windows 或注册表未启用时退回 urllib（环境变量 / 系统设置）。
+    """
     import urllib.request
 
-    result = {}
+    result: dict = {}
+
+    def _fix(value: str) -> str:
+        value = value.strip()
+        if value and "://" not in value:
+            value = "http://" + value
+        return value
+
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            ) as key:
+                try:
+                    enabled = int(winreg.QueryValueEx(key, "ProxyEnable")[0])
+                except FileNotFoundError:
+                    enabled = 0
+                try:
+                    server = str(winreg.QueryValueEx(key, "ProxyServer")[0] or "")
+                except FileNotFoundError:
+                    server = ""
+            if enabled and server:
+                if "=" in server:  # http=127.0.0.1:7890;https=127.0.0.1:7890
+                    parts = {}
+                    for item in server.split(";"):
+                        if "=" in item:
+                            k, v = item.split("=", 1)
+                            parts[k.strip().lower()] = v.strip()
+                    for proto in ("http", "https"):
+                        value = parts.get(proto) or parts.get("socks")
+                        if value:
+                            result[proto] = _fix(value)
+                else:
+                    value = _fix(server)
+                    result = {"http": value, "https": value}
+        except OSError:
+            pass
+
+    if result:
+        return result
+
     try:
         raw = urllib.request.getproxies()
     except Exception:  # noqa: BLE001
         return result
     for key in ("http", "https"):
-        value = str(raw.get(key) or "").strip()
-        if not value:
-            continue
-        if "://" not in value:
-            value = "http://" + value
-        result[key] = value
+        value = _fix(str(raw.get(key) or ""))
+        if value:
+            result[key] = value
     return result
 
 
